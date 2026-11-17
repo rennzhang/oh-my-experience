@@ -828,60 +828,49 @@ test("detectProjectContext keeps the main repo key and aliases for a named workt
   assert.ok(context.projectAliases.includes("custom-feature"));
 });
 
-test("entry_projects recalls a target-scoped card from a control repository", () => {
-  const dataDir = tmpDir("scope-entry-project");
+test("workflow scope recalls from any control, source, or target repository", () => {
+  const dataDir = tmpDir("scope-workflow");
   initializeDataDir({ dataDir });
   removeStarterCards(dataDir);
-  writeCard(dataDir, baseCard("entry-target", {
+  writeCard(dataDir, baseCard("workflow-card", {
     applicability: {
-      level: "project-family",
-      projectKey: "schoolroom-monorepo",
+      level: "workflow",
+      projectKey: null,
       projectKeys: [],
-      entryProjects: ["ren-core"],
+      workflowProjects: ["@ui-diff/project", "schoolroom-monorepo"],
       modulePath: null,
       excludeProjects: [],
     },
   }));
 
   const control = context("github.com/rennzhang/ren-core");
+  const source = context("@ui-diff/project");
   const target = context("schoolroom-monorepo");
   const other = context("github.com/example/other");
-  assert.equal(explainMatch(dataDir, "trigger-entry-target", { projectContext: control }).matches.length, 1);
-  assert.equal(explainMatch(dataDir, "trigger-entry-target", { projectContext: target }).matches.length, 1);
-  assert.equal(explainMatch(dataDir, "trigger-entry-target", { projectContext: other }).matches.length, 0);
+  assert.equal(explainMatch(dataDir, "trigger-workflow-card", { projectContext: control }).matches.length, 1);
+  assert.equal(explainMatch(dataDir, "trigger-workflow-card", { projectContext: source }).matches.length, 1);
+  assert.equal(explainMatch(dataDir, "trigger-workflow-card", { projectContext: target }).matches.length, 1);
+  assert.equal(explainMatch(dataDir, "trigger-workflow-card", { projectContext: other }).matches.length, 1);
 
-  const stored = getCard(dataDir, "entry-target");
-  assert.deepEqual(stored.applicability.entryProjects, ["ren-core"]);
-
-  writeCard(dataDir, baseCard("entry-target", {
-    applicability: {
-      level: "project-family",
-      projectKey: "schoolroom-monorepo",
-      projectKeys: [],
-      entryProjects: ["ren-core"],
-      modulePath: null,
-      excludeProjects: ["ren-core"],
-    },
-  }));
-  assert.equal(explainMatch(dataDir, "trigger-entry-target", { projectContext: control }).matches.length, 0);
-  assert.equal(explainMatch(dataDir, "trigger-entry-target", { projectContext: target }).matches.length, 1);
+  const stored = getCard(dataDir, "workflow-card");
+  assert.deepEqual(stored.applicability.workflowProjects, ["@ui-diff/project", "schoolroom-monorepo"]);
 });
 
-test("entry_projects is invalid on a global card", () => {
-  const dataDir = tmpDir("scope-entry-global");
+test("workflow scope cannot be combined with a cwd project gate", () => {
+  const dataDir = tmpDir("scope-workflow-gate");
   initializeDataDir({ dataDir });
   removeStarterCards(dataDir);
-  writeCard(dataDir, baseCard("global-entry", {
+  writeCard(dataDir, baseCard("workflow-gate", {
     applicability: {
-      level: "global",
-      projectKey: null,
+      level: "workflow",
+      projectKey: "schoolroom-monorepo",
       projectKeys: [],
-      entryProjects: ["ren-core"],
+      workflowProjects: ["schoolroom-monorepo"],
       modulePath: null,
       excludeProjects: [],
     },
   }));
   const doctor = runDoctor(dataDir);
   assert.equal(doctor.ok, false);
-  assert.match(doctor.errors.join("\n"), /declares a project scope on a global card: global-entry/);
+  assert.match(doctor.errors.join("\n"), /workflow card must not declare project_key, project_keys, or module_path: workflow-gate/);
 });

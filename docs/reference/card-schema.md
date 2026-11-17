@@ -126,25 +126,19 @@ appear in the lesson.
 - `recall.triggers`: the compact trigger list used by the matcher.
 - `recall.topics`: broad taxonomy such as `git`, `frontend`, or `runtime`.
   Topics help recall, but should not be the only reason a precise card matches.
-- `scope.level`: where the card may apply. Use `global`, `project`, or
-  `project-family`.
+- `scope.level`: where the card may apply. Use `global`, `project`,
+  `project-family`, or `workflow`.
 - `scope.project_key`: the project identity used for project matching, such as
   a repository key. The runtime also accepts canonical aliases derived from Git
   provenance: the main worktree name, the current worktree directory name, the
   package name, and the repository basename.
-- `scope.entry_projects`: optional control-plane repositories where the card may
-  be recalled even though the lesson's work happens in other repositories.
-  Entry projects match exactly against the current project aliases and do not
-  weaken the work-project `project_key`/`project_keys` or `module_path` scope.
-  A three-repo workflow can list the source and target repositories in
-  `project_keys` and the launching control repository in `entry_projects`:
-
-  ```yaml
-  scope:
-    level: project
-    project_keys: [source-repo, target-repo]
-    entry_projects: [control-repo]
-  ```
+- `scope.level: workflow`: a cross-project workflow whose launch cwd is not
+  meaningful. A workflow card is recallable from any project based on its
+  triggers; `workflow_projects` records the involved repositories as metadata,
+  not as a project gate. It cannot also declare `project_key`, `project_keys`,
+  or `module_path`.
+- `scope.workflow_projects`: optional metadata for a `workflow` card, such as
+  the source and target repositories. It does not filter recall.
 - `scope.module_path`: optional path inside the project, such as `apps/web`.
   Matching normalizes separators and case. For a card that still carries an
   absolute path from an older worktree, a relative current path may match by
@@ -264,6 +258,8 @@ or `review`. They are used for matching and filtering.
 - `project`: recall only when the current project key matches.
 - `project-family`: recall when the project family matches, such as the same
   GitHub owner.
+- `workflow`: recall by narrow triggers for a procedure that spans repositories;
+  cwd is not a gate.
 - `exclude_projects`: keep an otherwise matching card out of named
   repositories. This is the project-identity equivalent of `ignore_when`.
 - A `global` card that also sets `project_key` or `project_keys` is a
@@ -276,9 +272,11 @@ or `review`. They are used for matching and filtering.
 - `scope.project_keys` cannot be combined with `scope.module_path`, even with a
   single entry: `ome doctor` reports it and runtime never matches. Use
   `scope.project_key` for one repository plus a module path, or drop the path.
-- `scope.entry_projects` is for a control repository that launches work in a
-  different target repository. It does not change the target scope, and a
-  `global` card must not declare it.
+- A `workflow` card is for a procedure that spans repositories and may be
+  launched from any control repository. Use `workflow_projects` only as
+  metadata; do not use it as a cwd gate.
+- A `global` card must not declare `workflow_projects`; a `workflow` card must
+  not declare `project_key`, `project_keys`, or `module_path`.
 - `exclude_projects` is evaluated before any positive scope, so a card cannot
   re-include a project it excludes.
 

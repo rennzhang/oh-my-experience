@@ -35,17 +35,17 @@ session/source-scan/retrospective
 自定义 `git worktree` 名称不会变成项目 key。规范 key 保持稳定，worktree 目录名、
 主 checkout 名、包名和仓库 basename 仍可作为项目 scope 与排除的别名。
 
-会话可能运行在中心仓库，而实际工作在一个或多个其他 worktree。`scope.entry_projects`
-列出这些中心/控制仓库入口；工作范围仍由 `project_key`/`project_keys` 和
-`module_path` 决定，入口只扩大可召回位置，不会把卡片变成全局卡。源码→打包→运行这类
-三项目链路，可以把源码项目和目标项目放进 `project_keys`，把控制仓库放进
-`entry_projects`。
+流程可能横跨控制仓库、源码仓库和目标 worktree，发起 cwd 并不稳定。
+`scope.level: workflow` 标记这类卡片：项目 scope 不做 cwd 门禁，由窄触发词决定是否召回；
+`workflow_projects` 只记录涉及的仓库，不作为 cwd 过滤条件。单项目经验仍使用
+`project_key`/`project_keys` 和 `module_path`。
 
 ## 级别
 
 - `global`：任何项目都可使用。
 - `project`：只有当前 `projectKey` 匹配时才可使用。
 - `project-family`：项目族匹配时可使用，例如同一个 GitHub owner 或组织。
+- `workflow`：跨仓库流程，按窄触发词召回，不按 cwd 做项目门禁。
 
 ## 产品规则
 

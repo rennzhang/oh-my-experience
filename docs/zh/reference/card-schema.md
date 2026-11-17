@@ -113,17 +113,11 @@ Hook 上下文不会注入完整规则，只注入轻量候选索引，并要求
 - `scope.level`：卡片适用级别，可选 `global`、`project`、`project-family`。
 - `scope.project_key`：项目匹配用的项目标识，例如仓库 key。运行时也接受由 Git
   溯源推导出的别名：主 worktree 名、当前 worktree 目录名、包名和仓库 basename。
-- `scope.entry_projects`：可选的中心仓库/控制仓库入口；卡片的实际工作在别的仓库时，
-  仍允许从这些入口召回。入口按当前项目别名精确匹配，不会放宽工作项目
-  `project_key`/`project_keys` 或 `module_path` 的约束。三项目链路可以把源码和运行目标
-  放进 `project_keys`，把发起任务的控制仓库放进 `entry_projects`：
-
-  ```yaml
-  scope:
-    level: project
-    project_keys: [source-repo, target-repo]
-    entry_projects: [control-repo]
-  ```
+- `scope.level: workflow`：跨项目工作流，发起目录没有稳定意义。这类卡不按 cwd 做项目
+  门禁，而由窄触发词决定是否召回；`workflow_projects` 只记录涉及的仓库，作为元数据，
+  不是过滤条件。它不能同时声明 `project_key`、`project_keys` 或 `module_path`。
+- `scope.workflow_projects`：`workflow` 卡的可选元数据，例如源码仓库和目标仓库；
+  不参与召回过滤。
 - `scope.module_path`：项目内可选路径，例如 `apps/web`。匹配会统一分隔符和大小写；
   卡里仍带旧 worktree 绝对路径时，在项目身份已匹配的前提下，当前相对路径可按后缀命中。
 - `scope.exclude_projects`：当前项目命中时不要召回。匹配当前项目的任一别名、包名或目录名；
@@ -224,8 +218,10 @@ Active 卡片保持卡面克制。日期、原始来源、`origin`、`source_ref
   `project_keys`。
 - `scope.project_keys` 不能与 `scope.module_path` 组合，即使数组里只有一个值：doctor
   报错，运行时永不命中。单仓库加模块路径请用 `scope.project_key`，或去掉路径。
-- `scope.entry_projects` 用于“从中心仓库发起、目标在别的仓库”的场景。它不改变目标
-  项目范围；`global` 卡不能声明入口项目，doctor 会报错。
+- `workflow` 卡用于跨仓库、可能从任意控制仓库发起的流程；`workflow_projects` 只作
+  元数据，不能当 cwd 门禁。
+- `global` 卡不能声明 `workflow_projects`；`workflow` 卡不能声明 `project_key`、
+  `project_keys` 或 `module_path`，doctor 会报错。
 - `exclude_projects` 先于任何正向 scope 判断，被排除的项目不能被其它字段重新纳入。
 
 Hook 会在提示词阶段使用这些信息，让通用卡片保持通用，让范围明确的卡片只在

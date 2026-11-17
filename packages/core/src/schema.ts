@@ -22,7 +22,7 @@ export const IntentModeSchema = z.enum(INTENT_MODES);
 export const OperationPhaseSchema = z.enum(OPERATION_PHASES);
 export const DecisionActionSchema = z.enum(["approve", "reject", "merge", "rewrite"]);
 export const DEFAULT_CATEGORY = "未分类";
-export const ApplicabilityLevelSchema = z.enum(["global", "project", "project-family"]);
+export const ApplicabilityLevelSchema = z.enum(["global", "project", "project-family", "workflow"]);
 export const SourceCoverageSchema = z.enum(["all-accessible", "bounded", "user-provided", "manual", "unknown"]);
 export const SourceAdapterSchema = z.enum(["codex-sessions", "spool", "manual", "ome-starter", "unknown"]);
 export const AgentOriginSchema = z.enum(["codex", "claude", "cursor", "omp", "gemini", "opencode", "unknown"]);
@@ -44,7 +44,7 @@ export const ApplicabilitySchema = z.object({
   level: ApplicabilityLevelSchema.default("global"),
   projectKey: z.string().nullable().default(null),
   projectKeys: z.array(z.string().min(1)).default([]),
-  entryProjects: z.array(z.string().min(1)).default([]),
+  workflowProjects: z.array(z.string().min(1)).default([]),
   modulePath: z.string().nullable().default(null),
   excludeProjects: z.array(z.string().min(1)).default([]),
   confidence: ConfidenceSchema.default("medium"),

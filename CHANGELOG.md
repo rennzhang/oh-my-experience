@@ -26,10 +26,9 @@ contributors, or release safety.
   participate in project matching and exclusions; module paths normalize case
   and separators and accept an absolute-path suffix after project identity
   matches.
-- `scope.entry_projects` lets a card be recalled from a control repository while
-  its target project stays scoped elsewhere. Entry projects match current
-  project aliases only; target project keys, module paths, and exclusions keep
-  their existing meaning.
+- `scope.level: workflow` marks cross-project procedures whose launch cwd is not
+  stable. Workflow cards are recalled by their triggers rather than a cwd gate;
+  `scope.workflow_projects` records involved repositories as metadata only.
 
 ### Changed
 

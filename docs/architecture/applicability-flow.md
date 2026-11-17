@@ -38,13 +38,12 @@ stays stable, while the worktree directory name, main checkout name, package
 name, and repository basename remain accepted aliases for project scope and
 exclusions.
 
-A session may run in a control repository while the actual work happens in one
-or more other worktrees. `scope.entry_projects` lists those control
-repositories. The work scope still comes from `project_key`/`project_keys` and
-`module_path`; entry matches widen where the card may be recalled without
-turning it into a global card. For a source-build-target pipeline, list the
-source and target repositories in `project_keys` and the launching control
-repository in `entry_projects`.
+A procedure may span a control repository, a source repository, and a target
+worktree, and the launch cwd is not stable. `scope.level: workflow` marks such a
+card: project scope does not gate recall, while narrow triggers decide when it
+is relevant. `workflow_projects` records the involved repositories as metadata;
+it is not a cwd filter. Project-specific lessons continue to use
+`project_key`/`project_keys` and `module_path`.
 
 ## Levels
 
@@ -52,6 +51,8 @@ repository in `entry_projects`.
 - `project`: usable only when `projectKey` matches the current project.
 - `project-family`: usable when the project family matches, such as the same
   GitHub owner or organization.
+- `workflow`: usable for a cross-repository procedure; recall is trigger-driven
+  rather than cwd-driven.
 
 ## Product Rule
 

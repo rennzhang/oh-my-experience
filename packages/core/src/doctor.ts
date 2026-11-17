@@ -132,14 +132,14 @@ function checkCards(dataDir: string, errors: string[], warnings: string[]) {
 export function cardSemanticFindings(card: {
   id: string;
   status: string;
-  applicability: { level?: string; projectKey?: string | null; projectKeys?: string[]; entryProjects?: string[]; modulePath?: string | null };
+  applicability: { level?: string; projectKey?: string | null; projectKeys?: string[]; workflowProjects?: string[]; modulePath?: string | null };
   appliesTo: string[];
   baseline: boolean;
 }): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
   const projectKeys = card.applicability.projectKeys || [];
-  const entryProjects = card.applicability.entryProjects || [];
+  const workflowProjects = card.applicability.workflowProjects || [];
   if (card.applicability.projectKey && projectKeys.length) {
     errors.push(`card sets both scope.project_key and scope.project_keys: ${card.id}; keep one`);
   }
@@ -148,8 +148,14 @@ export function cardSemanticFindings(card: {
     errors.push(`card combines scope.project_keys with scope.module_path: ${card.id}; use scope.project_key for one repository or drop module_path, otherwise the card never applies`);
   }
   const level = card.applicability.level || "global";
-  if (level === "global" && (card.applicability.projectKey || projectKeys.length || entryProjects.length)) {
+  if (level === "global" && (card.applicability.projectKey || projectKeys.length || workflowProjects.length)) {
     errors.push(`card declares a project scope on a global card: ${card.id}; set scope.level to project or drop the project key, otherwise the card never applies`);
+  }
+  if (level === "workflow" && (card.applicability.projectKey || projectKeys.length || modulePath)) {
+    errors.push(`workflow card must not declare project_key, project_keys, or module_path: ${card.id}; use scope.workflow_projects for metadata`);
+  }
+  if (level !== "workflow" && workflowProjects.length) {
+    errors.push(`card uses scope.workflow_projects outside a workflow card: ${card.id}; set scope.level to workflow or drop the list`);
   }
   const unknownPhases = unknownOperationPhases(card.appliesTo);
   if (unknownPhases.length) {

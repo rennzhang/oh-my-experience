@@ -745,7 +745,7 @@ function sameApplicabilityScope(left: CardIndexEntry, right: CardIndexEntry): bo
   // `project_keys: [x]` are the same scope for near-duplicate collapse.
   return a.level === b.level
     && effectiveProjectKeys(a).sort().join("\0") === effectiveProjectKeys(b).sort().join("\0")
-    && uniqueNonEmpty(a.entryProjects).sort().join("\0") === uniqueNonEmpty(b.entryProjects).sort().join("\0")
+    && uniqueNonEmpty(a.workflowProjects).sort().join("\0") === uniqueNonEmpty(b.workflowProjects).sort().join("\0")
     && (a.modulePath || "") === (b.modulePath || "")
     && uniqueNonEmpty(a.excludeProjects).sort().join("\0") === uniqueNonEmpty(b.excludeProjects).sort().join("\0");
 }
@@ -766,7 +766,7 @@ function isApplicable(card: CardIndexEntry, context: ProjectContext | null): boo
   // Exclusion always wins over any positive scope, including multi-repo targets.
   if (excludedProjectMatches(applicability.excludeProjects, context)) return false;
   const declaredKeys = uniqueNonEmpty(applicability.projectKeys);
-  const entryKeys = uniqueNonEmpty(applicability.entryProjects);
+  const workflowProjects = uniqueNonEmpty(applicability.workflowProjects);
   const hasModulePath = normalizeModulePath(applicability.modulePath) !== ".";
   // A declared `project_keys` list and a module path are mutually exclusive: one
   // relative path cannot be validated across a target list, even with one item.
@@ -774,19 +774,22 @@ function isApplicable(card: CardIndexEntry, context: ProjectContext | null): boo
   if (declaredKeys.length && hasModulePath) return false;
   // Project identity on a global card is a contradiction; fail closed instead of
   // silently widening it to every repository.
-  if (applicability.level === "global" && (declaredKeys.length || applicability.projectKey || entryKeys.length)) return false;
+  if (applicability.level === "global" && (declaredKeys.length || applicability.projectKey || workflowProjects.length)) return false;
   if (applicability.level === "global") return true;
+  // A workflow card spans projects; its project list is metadata, not a cwd
+  // gate. Narrow triggers decide recall, so arbitrary control repos work.
+  if (applicability.level === "workflow") {
+    return !declaredKeys.length && !applicability.projectKey && !hasModulePath;
+  }
   if (!context?.projectKey) return false;
   const projectKeys = effectiveProjectKeys(applicability);
-  const entryMatch = entryKeys.length > 0 && projectKeysMatch(entryKeys, context, false);
-  const targetMatch = projectKeys.length > 0
+  return projectKeys.length > 0
     && (applicability.level === "project"
       ? projectKeysMatch(projectKeys, context, false)
       : applicability.level === "project-family"
         ? projectKeysMatch(projectKeys, context, true)
         : false)
     && modulePathMatches(applicability.modulePath, context.modulePath);
-  return targetMatch || entryMatch;
 }
 
 function excludedProjectMatches(excludeProjects: string[] | undefined, context: ProjectContext | null): boolean {

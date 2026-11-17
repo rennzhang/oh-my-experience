@@ -398,7 +398,7 @@ function normalizeScope(value: unknown): JsonRecord {
     ...input,
     projectKey: input.projectKey ?? input.project_key ?? null,
     projectKeys: firstFilledArray(input.projectKeys, input.project_keys),
-    entryProjects: firstFilledArray(input.entryProjects, input.entry_projects),
+    workflowProjects: firstFilledArray(input.workflowProjects, input.workflow_projects),
     modulePath: input.modulePath ?? input.module_path ?? null,
     excludeProjects: firstFilledArray(input.excludeProjects, input.exclude_projects),
   };
