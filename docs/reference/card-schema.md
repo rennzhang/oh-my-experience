@@ -274,7 +274,10 @@ or `review`. They are used for matching and filtering.
   `scope.project_key` for one repository plus a module path, or drop the path.
 - A `workflow` card is for a procedure that spans repositories and may be
   launched from any control repository. Use `workflow_projects` only as
-  metadata; do not use it as a cwd gate.
+  metadata; do not use it as a cwd gate. Because the cwd does not identify the
+  card, its title and summary must name the product or workflow and the
+  relevant source/target roles; the model may see only those fields in the
+  menu.
 - A `global` card must not declare `workflow_projects`; a `workflow` card must
   not declare `project_key`, `project_keys`, or `module_path`.
 - `exclude_projects` is evaluated before any positive scope, so a card cannot
