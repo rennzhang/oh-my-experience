@@ -6,6 +6,9 @@ import {
   DEFAULT_BASELINE_MAX_CHARS,
   DEFAULT_BASELINE_REFRESH_TURNS,
   DEFAULT_BASELINE_SET_MAX_CHARS,
+  DEFAULT_MENU_MAX_CARDS,
+  DEFAULT_MENU_MAX_CHARS,
+  DEFAULT_MENU_SCORE_MARGIN,
   DEFAULT_HOOK_TIMEOUT_MS,
   DEFAULT_RETRIEVAL_LIMIT,
   DEFAULT_RETRIEVAL_THRESHOLD,
@@ -67,6 +70,12 @@ export const ConfigSchema = z.object({
       maxChars: z.number().int().positive().default(DEFAULT_BASELINE_MAX_CHARS),
       setMaxChars: z.number().int().positive().default(DEFAULT_BASELINE_SET_MAX_CHARS),
       refreshEveryTurns: z.number().int().positive().default(DEFAULT_BASELINE_REFRESH_TURNS),
+    }).default({}),
+    menu: z.object({
+      enabled: z.boolean().default(false),
+      maxCards: z.number().int().positive().default(DEFAULT_MENU_MAX_CARDS),
+      maxChars: z.number().int().positive().default(DEFAULT_MENU_MAX_CHARS),
+      scoreMargin: z.number().min(0).max(100).default(DEFAULT_MENU_SCORE_MARGIN),
     }).default({}),
   }).default({}),
   hooks: z.object({
@@ -281,6 +290,15 @@ const HookBaselineStageSchema = z.object({
   setFingerprint: z.string().nullable().default(null),
   skipReason: z.string().nullable().default(null),
 }).default({});
+const HookMenuStageSchema = z.object({
+  enabled: z.boolean().default(false),
+  offered: z.boolean().default(false),
+  injected: z.boolean().default(false),
+  cardIds: z.array(z.string()).default([]),
+  chars: z.number().int().nonnegative().default(0),
+  available: z.number().int().nonnegative().default(0),
+  reason: z.string().default("disabled"),
+}).default({});
 
 export const HookEventSchema = z.object({
   id: z.string().min(1),
@@ -314,6 +332,7 @@ export const HookEventSchema = z.object({
   // host or model consumed it.
   injected: z.boolean().default(false),
   baseline: HookBaselineStageSchema.optional(),
+  menu: HookMenuStageSchema.optional(),
   durationMs: z.number(),
   budgetUsedChars: z.number().default(0),
   error: z.string().nullable().default(null),

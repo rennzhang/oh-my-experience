@@ -224,6 +224,24 @@ Baseline cards never enter this channel. `diagnostics.baselineExcludedCardIds`
 lists the active `baseline: true` cards that were removed before scoring, so a
 missing match for such a card is explainable.
 
+## Low-Confidence Menu
+
+`buildRecallMenu(cards, prompt, options)` and
+`buildRecallMenuFromCandidates(candidates, options)` render a compact index of
+active cards for turns where matching is weak. The hook calls the candidate
+variant so it reuses the scores it already computed.
+
+The hook enables it only when `retrieval.menu.enabled` is true and either no
+card passed admission or the top match is below
+`minScore + retrieval.menu.scoreMargin`. The rendered block contains
+`id`, title, and a one-line summary; the model must fetch the rule with
+`ome experience show <id> --section rule` when a card applies. The menu has its
+own `maxChars` budget, and entries are omitted whole when they do not fit.
+
+The menu is not a match: `matched`, `selectionStage`, `renderedCardIds`, and
+precision/abstention metrics remain unchanged. Hook telemetry records it in the
+separate `menu` block.
+
 ## Budgeted Context
 
 ```json

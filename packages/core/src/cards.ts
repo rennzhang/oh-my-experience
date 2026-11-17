@@ -7,6 +7,7 @@ import { formatOperationPhases, normalizeOperationPhases } from "./operation-pha
 import { TriggerSignalContractError, validateTriggerSignalContract } from "./trigger-signal-contract.js";
 import {
   backupFile,
+  hashText,
   layout,
   nowIso,
   operationLog,
@@ -48,6 +49,7 @@ export interface CardIndex {
   version: 1;
   updatedAt: string;
   experiences: CardIndexEntry[];
+  sourceFingerprint?: string;
 }
 
 export interface CardReadIssue {
@@ -556,14 +558,35 @@ export function archiveCard(dataDir: string, id: string, reason = "archived"): E
 }
 
 export function rebuildCardIndex(dataDir: string): CardIndex {
-  const index = buildCardIndex(dataDir);
+  const { index } = buildTolerantCardIndex(dataDir);
   backupFile(dataDir, layout(dataDir).experienceIndex, "experiences-index");
   writeJsonAtomic(layout(dataDir).experienceIndex, index, dataDir);
   return index;
 }
 
 export function buildCardIndex(dataDir: string): CardIndex {
-  const experiences: CardIndexEntry[] = listCards(dataDir, "active").map((card) => ({
+  return indexFromCards(dataDir, listCards(dataDir, "active"));
+}
+
+// Recall must not go dark because one active card is malformed. Governance
+// commands keep the strict path; the hot path uses this tolerant variant and
+// reports the skipped files as library warnings.
+export function buildTolerantCardIndex(dataDir: string): { index: CardIndex; issues: CardReadIssue[] } {
+  const inspection = inspectCards(dataDir, "active");
+  return { index: indexFromCards(dataDir, inspection.cards), issues: inspection.issues };
+}
+
+function indexFromCards(dataDir: string, cards: ExperienceCard[]): CardIndex {
+  return {
+    version: 1,
+    updatedAt: nowIso(),
+    sourceFingerprint: cardSourceFingerprint(dataDir),
+    experiences: cards.map((card) => indexEntryFromCard(dataDir, card)),
+  };
+}
+
+export function indexEntryFromCard(dataDir: string, card: ExperienceCard): CardIndexEntry {
+  return {
     id: card.id,
     title: card.title,
     category: card.category,
@@ -585,12 +608,39 @@ export function buildCardIndex(dataDir: string): CardIndex {
     risk: card.risk,
     confidence: card.confidence,
     summary: card.summary,
-  }));
-  return { version: 1, updatedAt: nowIso(), experiences };
+  };
+}
+
+// Cheap freshness check for the persisted index: stat each active card rather
+// than parsing every Markdown file on the prompt path.
+export function cardSourceFingerprint(dataDir: string): string {
+  const dir = layout(dataDir).activeExperiences;
+  let files: string[] = [];
+  try {
+    files = fs.readdirSync(dir).filter((name) => name.endsWith(".md")).sort();
+  } catch {
+    return "missing";
+  }
+  const parts = files.map((name) => {
+    try {
+      const stat = fs.statSync(path.join(dir, name));
+      return `${name}:${stat.mtimeMs}:${stat.size}`;
+    } catch {
+      return `${name}:missing`;
+    }
+  });
+  return hashText(parts.join("\n"));
 }
 
 export function readCardIndex(dataDir: string): CardIndex {
   return readJson<CardIndex>(layout(dataDir).experienceIndex, { version: 1, updatedAt: nowIso(), experiences: [] });
+}
+
+export function readFreshCardIndex(dataDir: string): CardIndex | null {
+  const index = readJson<CardIndex | null>(layout(dataDir).experienceIndex, null);
+  if (!index || index.version !== 1 || !Array.isArray(index.experiences)) return null;
+  if (!index.sourceFingerprint || index.sourceFingerprint !== cardSourceFingerprint(dataDir)) return null;
+  return index;
 }
 
 function findCardPath(dataDir: string, id: string): string | undefined {

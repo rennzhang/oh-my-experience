@@ -645,10 +645,10 @@ test("match skips invalid project library and keeps global recall usable", () =>
 
   const matched = json(run(["match", "fix UI and validate in browser", "--data-dir", dataDir, "--cwd", projectRoot, "--json"]));
   assert.equal(matched.ok, true);
-  assert.match(matched.warnings.join("\n"), /failed to read project experience library/);
+  assert.match(matched.warnings.join("\n"), /skipped invalid active card legacy-card\.md/);
   const projectLibrary = matched.libraries.find((library) => library.scope === "project");
   assert.ok(projectLibrary);
-  assert.match(projectLibrary.warnings.join("\n"), /failed to read project experience library/);
+  assert.match(projectLibrary.warnings.join("\n"), /skipped invalid active card legacy-card\.md/);
 });
 
 test("doctor warns when installed agent skill differs from bundled skill", () => {
@@ -1753,7 +1753,7 @@ test("hook logs project library warnings without injecting them", () => {
   const event = events.find((item) => item.sessionId === "warning-session");
   const projectLibrary = event.libraries.find((library) => library.scope === "project");
   assert.equal(projectLibrary.warningCount, 1);
-  assert.match(projectLibrary.warningMessages.join("\n"), /failed to read project experience library/);
+  assert.match(projectLibrary.warningMessages.join("\n"), /skipped invalid active card legacy-card\.md/);
   assert.equal(projectLibrary.warningMessages.join("\n").includes(dataDir), false);
   assert.equal(projectLibrary.warningHashes.length, 1);
 });

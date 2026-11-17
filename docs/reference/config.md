@@ -34,7 +34,13 @@ Default path:
       "maxChars": 800,
       "setMaxChars": 500,
       "refreshEveryTurns": 5
-    }
+    },
+    "menu": {
+      "enabled": false,
+      "maxCards": 16,
+      "maxChars": 2500,
+      "scoreMargin": 10
+    },
   },
   "hooks": {
     "providers": {
@@ -75,6 +81,14 @@ the retrieval telemetry.
 
 Cards that do not fit the budget are omitted whole. `ome experience baseline`
 lists membership and current budget usage.
+
+`retrieval.menu` is the low-confidence recall index. When enabled, a turn with
+no match, or a top match below `minScore + scoreMargin`, also receives a compact
+index of active cards (`id`, title, one-line summary). It is a model-facing
+fallback, not an admission gate: the model decides whether a card applies and
+fetches its rule with `ome experience show <id> --section rule`. The menu has
+its own `maxChars` budget and does not evict matched cards or baseline cards.
+Leave it disabled when every host model already has a strong trigger vocabulary.
 
 `sessions.store` controls the retention posture for scanned source sessions:
 

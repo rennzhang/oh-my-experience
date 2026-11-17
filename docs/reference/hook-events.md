@@ -132,6 +132,15 @@ Hook log event:
     "setFingerprint": "sha256",
     "skipReason": null
   },
+  "menu": {
+    "enabled": true,
+    "offered": true,
+    "injected": true,
+    "cardIds": ["browser-validation", "git-commit-safety"],
+    "chars": 420,
+    "available": 12,
+    "reason": "low-confidence"
+  },
   "deliveryStatus": "unknown",
   "injected": true,
   "durationMs": 42,
@@ -152,6 +161,13 @@ Baseline delivery never changes `matched`, `selectionStage`, `renderedCardIds`,
 `rendered`, or `contextTruncated`. A turn that only delivers baseline cards
 reports `matched: false` and an empty `renderedCardIds`; the baseline block is
 not a match and must not be counted as one.
+
+`menu` is optional. It records the low-confidence index: `offered` means the
+trigger condition fired, `injected` means entries fit the budget, `cardIds` are
+the rendered candidates, and `reason` is `disabled`, `not-needed`,
+`low-confidence`, or `empty`. Menu delivery does not change `matched`,
+`selectionStage`, `renderedCardIds`, or `rendered`; it is a separate recall
+channel and must not be counted as a match.
 
 Required fields after normalization:
 

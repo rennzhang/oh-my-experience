@@ -69,6 +69,17 @@ matcher.normalize
 独立：长的基线集合挤不掉命中卡，命中很多的轮次也挤不掉常驻提醒。基线计数是全局 dataDir
 里的 per-session 状态；读写失败时选择投递而不是抑制。
 
+## 召回分层
+
+- **L0 匹配**：BM25F + 准入契约，精度优先，允许 abstain。
+- **L1 低置信目录**：没有命中或最高分低于 `minScore + scoreMargin` 时，注入 active 卡的
+  紧凑索引（id、标题、一句摘要），由模型判断是否相关，再用 `ome experience show` 取规则。
+  它不改变 `matched`、`renderedCardIds`、precision 或 abstention，使用独立预算。
+- **L2 基线**：按轮次投递的常驻规则，独立于匹配。
+
+Hook 在索引指纹与 active Markdown 文件一致时直接读 `indexes/experiences.json`；否则回退
+解析 Markdown，并跳过无法解析的卡，而不是让整个库召回失效。
+
 ## 要求
 
 召回引擎必须处理：

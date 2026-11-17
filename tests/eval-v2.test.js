@@ -418,3 +418,13 @@ test("isolated eval result is invariant when the library grows with unrelated ca
   assert.deepEqual(large.cases[0].returnedCards, small.cases[0].returnedCards);
   assert.equal(large.ok, true);
 });
+
+test("paraphrase suite keeps the current lexical recall floor", () => {
+  const dataDir = tmpDir("paraphrase-floor");
+  initializeDataDir({ dataDir });
+  const suite = path.resolve(new URL("./fixtures/eval/paraphrase.json", import.meta.url).pathname);
+  const report = evaluateRecallSuite(dataDir, suite, { limit: 4, threshold: 40 });
+  const negatives = report.cases.filter((item) => item.id.startsWith("negative-"));
+  assert.equal(negatives.every((item) => item.passed), true);
+  assert.ok(report.metrics.passRate >= 0.4, `passRate=${report.metrics.passRate}`);
+});

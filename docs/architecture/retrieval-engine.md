@@ -74,6 +74,36 @@ long baseline set cannot evict matched cards and a match-heavy turn cannot evict
 the standing reminders. The baseline counter is per-session state in the global
 data directory; any read or write failure delivers instead of suppressing.
 
+## Recall Tiers
+
+- **L0 matched**: BM25F over card fields plus the admission contract. This is
+  the precise path and may abstain.
+- **L1 low-confidence index**: when nothing matches, or the top score is below
+  `minScore + scoreMargin`, the hook renders a compact index of active cards
+  (`id`, title, one-line summary) within `retrieval.menu.maxChars`. The model
+  decides whether a card applies and fetches the rule with `ome experience show`.
+  This channel is not admission: it does not change `matched`,
+  `renderedCardIds`, precision, or abstention, and it has its own budget.
+- **L2 baseline**: scheduled standing rules, independent of matching.
+
+The hook reads the persisted card index when its source fingerprint matches the
+active Markdown files; otherwise it parses cards tolerantly and skips malformed
+files instead of disabling recall for the whole library.
+
+### Why No Database Yet
+
+Measured on this repository's data shape: a 900-card index loads in ~13 ms,
+while BM25 tokenization and scoring take ~1.6 s; at 30 cards the whole hook is
+~0.2 s and process startup dominates. A SQLite or vector store would add a
+native dependency, migration surface, and cold-start cost without changing the
+scoring bill or the recall ceiling. The current JSON index plus the
+low-confidence menu is the deliberate stopping point. Revisit storage when the
+card set passes a few hundred cards, when the menu catalog stops fitting a
+prompt budget, or when semantic candidates are added; then the index seam
+(`readFreshCardIndex` / `cardSourceFingerprint`) is the place to swap in
+SQLite FTS5 or an in-memory vector index.
+
+
 ## Requirements
 
 The retrieval engine must handle:

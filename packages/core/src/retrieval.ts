@@ -36,6 +36,7 @@ export interface MatchResult {
 export interface RetrievalCandidateDiagnostic {
   id: string;
   title: string;
+  summary: string;
   libraryScope: "global" | "project";
   score: number;
   rawScore: number;
@@ -278,6 +279,106 @@ function explainMatchedCards(prompt: string, detailed: DetailedMatchResult, opti
   };
 }
 
+export interface RecallMenuOptions {
+  maxCards: number;
+  maxChars: number;
+  projectContext?: ProjectContext | null;
+}
+
+export interface RecallMenuResult {
+  text: string;
+  cardIds: string[];
+  chars: number;
+  available: number;
+}
+
+interface RecallMenuEntry {
+  id: string;
+  title: string;
+  summary: string;
+}
+
+// The menu is a model-facing fallback, not another admission gate: it appears
+// only when matching is weak, and the model decides whether anything applies.
+export function shouldOfferRecallMenu(matches: MatchResult[], threshold: number, scoreMargin: number): boolean {
+  if (!matches.length) return true;
+  const topScore = Math.max(...matches.map((match) => match.score));
+  return topScore < threshold + Math.max(0, scoreMargin);
+}
+
+// Rendering from already-scored candidates keeps the hook from tokenizing and
+// scoring the whole library a second time on a low-confidence turn.
+export function buildRecallMenuFromCandidates(
+  candidates: RetrievalCandidateDiagnostic[],
+  options: { maxCards: number; maxChars: number },
+): RecallMenuResult {
+  return renderRecallMenu(
+    candidates.slice(0, options.maxCards).map((candidate) => ({
+      id: candidate.id,
+      title: candidate.title,
+      summary: candidate.summary,
+    })),
+    options,
+    candidates.length,
+  );
+}
+
+export function buildRecallMenu(
+  cardsInput: CardIndexEntry[],
+  prompt: string,
+  options: RecallMenuOptions,
+): RecallMenuResult {
+  const candidates = cardsInput.filter((card) =>
+    card.status === "active"
+    && card.recallPolicy !== "off"
+    && !card.baseline
+    && isApplicable(card, options.projectContext || null)
+  );
+  if (!candidates.length || options.maxChars <= 0 || options.maxCards <= 0) {
+    return { text: "", cardIds: [], chars: 0, available: candidates.length };
+  }
+  const plan = buildQueryPlan(buildTaskEnvelope(prompt));
+  const corpus = buildScoringCorpus(candidates);
+  const ranked = corpus
+    .map((doc) => scoreDocument(doc, plan, corpus.length))
+    .sort((left, right) => right.score - left.score || left.card.id.localeCompare(right.card.id))
+    .map((item) => ({
+      id: item.card.id,
+      title: item.card.title,
+      summary: item.card.summary,
+    }));
+  return renderRecallMenu(ranked, options, candidates.length);
+}
+
+function renderRecallMenu(entries: RecallMenuEntry[], options: { maxCards: number; maxChars: number }, available: number): RecallMenuResult {
+  if (!entries.length || options.maxChars <= 0 || options.maxCards <= 0) {
+    return { text: "", cardIds: [], chars: 0, available };
+  }
+  const header = [
+    "# OME Card Index (low-confidence recall)",
+    "",
+    "No strong match was found. This is a read-only index of active cards, not a matched reminder: use a card only if it actually applies, and fetch its rule with `ome experience show <id> --section rule`.",
+  ].join("\n");
+  const lines: string[] = [];
+  const cardIds: string[] = [];
+  let chars = 0;
+  for (const entry of entries.slice(0, options.maxCards)) {
+    const line = `- ${entry.id} — ${oneLine(entry.title, 80)}: ${oneLine(entry.summary, 110)}`;
+    // Whole-entry omission only, so a truncated line never looks like a card.
+    if (chars + line.length > options.maxChars) continue;
+    lines.push(line);
+    cardIds.push(entry.id);
+    chars += line.length;
+  }
+  if (!lines.length) return { text: "", cardIds: [], chars: 0, available };
+  return {
+    text: `${header}\n\n${lines.join("\n")}`,
+    cardIds,
+    chars,
+    available,
+  };
+}
+
 export function renderAdditionalContext(matches: MatchResult[], options: ContextOptions = {}): string {
   const maxChars = options.maxChars ?? DEFAULT_ADDITIONAL_CONTEXT_MAX_CHARS;
   if (!matches.length || maxChars <= 0) return "";
@@ -457,6 +558,7 @@ function withSelectionRejection(result: ScoredCard, rejectionReason: string): Sc
 
 function candidateDiagnostic(candidate: ScoredCard, selected: boolean): RetrievalCandidateDiagnostic {
   return {
+    summary: candidate.card.summary,
     id: candidate.card.id,
     title: candidate.card.title,
     libraryScope: candidate.card.libraryScope || "global",

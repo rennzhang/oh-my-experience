@@ -1,0 +1,18 @@
+{
+  "name": "paraphrase",
+  "experiencesFile": "./core.cards.json",
+  "cases": [
+    { "id": "browser-real-page", "prompt": "前端改完了，去实际页面点一遍看看", "expectedCards": ["browser-validation"] },
+    { "id": "git-clean-scope", "prompt": "提交前把不相关的改动挑出去", "expectedCards": ["git-commit-safety"] },
+    { "id": "config-preview-switch", "prompt": "切数据目录之前先让我看看会改什么", "expectedCards": ["config-migration-safety"] },
+    { "id": "secret-no-log", "prompt": "别把恢复码写进日志", "expectedCards": ["secret-management"] },
+    { "id": "package-empty-project", "prompt": "发版前拿个空项目装一遍", "expectedCards": ["package-install-smoke"] },
+    { "id": "provider-one-engine", "prompt": "不要让每个宿主各写一套召回", "expectedCards": ["provider-adapter-boundary"] },
+    { "id": "goal-finish-verify", "prompt": "这次要全做完并自己验一遍", "expectedCards": ["agent-goal-execution"] },
+    { "id": "architecture-root-cause", "prompt": "按根因修，别留兼容包袱", "expectedCards": ["architecture-root-cause"] },
+    { "id": "roadmap-direction-change", "prompt": "方向变了记得同步路线图", "expectedCards": ["roadmap-doc-sync"] },
+    { "id": "negative-lunch", "prompt": "今天午饭吃什么", "expectedCards": [], "expectNoMatches": true },
+    { "id": "negative-git-history", "prompt": "查一下 git 历史", "expectedCards": [], "expectNoMatches": true },
+    { "id": "negative-code-reading", "prompt": "这段代码看不懂，帮我解释", "expectedCards": [], "expectNoMatches": true }
+  ]
+}

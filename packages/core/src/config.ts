@@ -7,6 +7,9 @@ import {
   DEFAULT_BASELINE_MAX_CHARS,
   DEFAULT_BASELINE_REFRESH_TURNS,
   DEFAULT_BASELINE_SET_MAX_CHARS,
+  DEFAULT_MENU_MAX_CARDS,
+  DEFAULT_MENU_MAX_CHARS,
+  DEFAULT_MENU_SCORE_MARGIN,
   DEFAULT_HOOK_TIMEOUT_MS,
   DEFAULT_RETRIEVAL_LIMIT,
   DEFAULT_RETRIEVAL_THRESHOLD,
@@ -46,6 +49,12 @@ export function createDefaultConfig(dataDir: string): Config {
         maxChars: DEFAULT_BASELINE_MAX_CHARS,
         setMaxChars: DEFAULT_BASELINE_SET_MAX_CHARS,
         refreshEveryTurns: DEFAULT_BASELINE_REFRESH_TURNS,
+      },
+      menu: {
+        enabled: false,
+        maxCards: DEFAULT_MENU_MAX_CARDS,
+        maxChars: DEFAULT_MENU_MAX_CHARS,
+        scoreMargin: DEFAULT_MENU_SCORE_MARGIN,
       },
     },
     hooks: {

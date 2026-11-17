@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { buildCardIndex, type CardIndexEntry } from "./cards.js";
+import {
+  indexEntryFromCard,
+  inspectCards,
+  readFreshCardIndex,
+  type CardIndexEntry,
+} from "./cards.js";
 import { detectProjectContext } from "./project-context.js";
 import type { ProjectContext } from "./schema.js";
 import { layout, nowIso, writeTextAtomic } from "./storage.js";
@@ -67,19 +72,32 @@ export function inspectProjectLibrary(projectRoot: string): ExperienceLibrary {
 
 export function readLibraryCards(library: ExperienceLibrary): CardIndexEntry[] {
   if (!library.readable) return [];
-  let index: ReturnType<typeof buildCardIndex>;
   try {
-    index = buildCardIndex(library.dataDir);
-  } catch (error: any) {
-    library.warnings.push(`failed to read ${library.scope} experience library: ${error.message || String(error)}`);
+    const fresh = readFreshCardIndex(library.dataDir);
+    if (fresh) {
+      return fresh.experiences.map((card) => ({
+        ...card,
+        libraryScope: library.scope,
+        libraryPath: library.dataDir,
+        projectRoot: library.projectRoot,
+      }));
+    }
+    // Stale or missing index: parse Markdown, but skip malformed cards instead
+    // of failing the whole library.
+    const inspection = inspectCards(library.dataDir, "active");
+    for (const issue of inspection.issues) {
+      library.warnings.push(`skipped invalid active card ${path.basename(issue.path)}: ${issue.message}`);
+    }
+    return inspection.cards.map((card) => ({
+      ...indexEntryFromCard(library.dataDir, card),
+      libraryScope: library.scope,
+      libraryPath: library.dataDir,
+      projectRoot: library.projectRoot,
+    }));
+  } catch (error) {
+    library.warnings.push(`failed to read ${library.scope} experience library: ${error instanceof Error ? error.message : String(error)}`);
     return [];
   }
-  return (index.experiences || []).map((card) => ({
-    ...card,
-    libraryScope: library.scope,
-    libraryPath: library.dataDir,
-    projectRoot: library.projectRoot,
-  }));
 }
 
 export function readLibraryStackCards(stack: LibraryStack): CardIndexEntry[] {

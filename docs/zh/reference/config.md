@@ -34,7 +34,13 @@ status: active
       "maxChars": 800,
       "setMaxChars": 500,
       "refreshEveryTurns": 5
-    }
+    },
+    "menu": {
+      "enabled": false,
+      "maxCards": 16,
+      "maxChars": 2500,
+      "scoreMargin": 10
+    },
   },
   "hooks": {
     "providers": {
@@ -75,6 +81,12 @@ status: active
 - `refreshEveryTurns`：首轮投递，之后每 N 轮一次，按 session 计数。投递集合变化时
   计数重置；宿主不给 session id 时每轮投递。计数状态保存在全局 dataDir 的
   `state/baseline.json`；状态文件缺失或损坏时按“投递”处理（fail open）。
+
+`retrieval.menu` 是低置信召回目录。开启后，没有命中或最高分低于
+`minScore + scoreMargin` 的轮次会额外注入一份 active 卡索引（id、标题、一句摘要）。
+它是给模型判断用的候选目录，不是准入门槛；模型认为相关时才用
+`ome experience show <id> --section rule` 取规则。目录有独立 `maxChars` 预算，不会挤掉
+命中卡或基线卡；不需要时保持关闭即可。
 
 放不进预算的卡整张省略。`ome experience baseline` 会列出成员和当前预算占用。
 

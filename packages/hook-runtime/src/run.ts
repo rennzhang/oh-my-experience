@@ -21,6 +21,8 @@ import { sanitizeProjectContext } from "../../core/src/project-context.js";
 import {
   matchCardEntriesDetailed,
   renderAdditionalContext,
+  buildRecallMenuFromCandidates,
+  shouldOfferRecallMenu,
   type RetrievalCandidateDiagnostic,
 } from "../../core/src/retrieval.js";
 import {
@@ -78,9 +80,25 @@ export async function runHook({ dataDir = defaultDataDir(), input = null }: { da
     const matchedContext = renderAdditionalContext(matches, {
       maxChars: config.retrieval.additionalContextMaxChars,
     });
-    // Separate budgets: a long baseline set must never evict matched cards, and
-    // a match-heavy turn must never evict the standing reminders.
-    const additionalContext = [matchedContext, baseline.text].filter(Boolean).join("\n\n");
+    const menuConfig = config.retrieval.menu;
+    const menuOffered = menuConfig.enabled
+      && shouldOfferRecallMenu(matches, config.retrieval.minScore, menuConfig.scoreMargin);
+    const menu = menuOffered
+      ? buildRecallMenuFromCandidates(retrieval.diagnostics.candidates, {
+          maxCards: menuConfig.maxCards,
+          maxChars: menuConfig.maxChars,
+        })
+      : { text: "", cardIds: [], chars: 0, available: 0 };
+    const menuReason = !menuConfig.enabled
+      ? "disabled"
+      : !menuOffered
+        ? "not-needed"
+        : menu.text
+          ? "low-confidence"
+          : "empty";
+    // Three independent budgets: matched cards, the low-confidence index, and
+    // the standing baseline. None may evict another channel.
+    const additionalContext = [matchedContext, menu.text, baseline.text].filter(Boolean).join("\n\n");
     const selectedCards = matches.map((match) => scoredCardTelemetry(match));
     // Only the matched block proves a matched card was rendered. A baseline rule
     // may legitimately contain the same `ome experience show ...` command.
@@ -149,6 +167,15 @@ export async function runHook({ dataDir = defaultDataDir(), input = null }: { da
         chars: baseline.chars,
         setFingerprint: baseline.setFingerprint,
         skipReason: baseline.skipReason,
+      },
+      menu: {
+        enabled: menuConfig.enabled,
+        offered: menuOffered,
+        injected: Boolean(menu.text),
+        cardIds: menu.cardIds,
+        chars: menu.chars,
+        available: menu.available,
+        reason: menuReason,
       },
       deliveryStatus: "unknown",
       // Compatibility only: this never means the host or model consumed it.

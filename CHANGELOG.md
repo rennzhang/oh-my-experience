@@ -6,6 +6,26 @@ This project uses concise release notes focused on behavior, packaging, docs, an
 compatibility. Internal refactors are listed only when they affect users,
 contributors, or release safety.
 
+## Unreleased
+
+### Added
+
+- Low-confidence recall menu: when `retrieval.menu.enabled` is true and a turn
+  has no match (or only a weak one), the hook also injects a compact index of
+  active cards (`id`, title, one-line summary). The model decides whether a card
+  applies and fetches the rule on demand. It has its own budget and never counts
+  as a match; hook telemetry records a separate `menu` block.
+- A paraphrase recall suite (`tests/fixtures/eval/paraphrase.json`) records the
+  current lexical floor and protects the negative cases.
+
+### Changed
+
+- Prompt-time recall reads `indexes/experiences.json` when its source
+  fingerprint matches the active Markdown files, instead of parsing every card
+  on each prompt. Stale indexes fall back to Markdown, and malformed active
+  cards are skipped with a library warning instead of disabling recall for the
+  whole library. Card writes still refresh the index.
+
 ## 0.6.0 — 2026-11-17
 
 ### Added

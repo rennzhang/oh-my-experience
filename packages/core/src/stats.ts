@@ -112,6 +112,14 @@ export function buildRetrievalConfigFingerprint(retrieval: Record<string, any>):
     minScore: retrieval.minScore,
     additionalContextMaxChars: retrieval.additionalContextMaxChars,
     hookTimeoutMs: retrieval.hookTimeoutMs,
+    ...(retrieval.menu?.enabled ? {
+      menu: {
+        enabled: true,
+        maxCards: retrieval.menu.maxCards,
+        maxChars: retrieval.menu.maxChars,
+        scoreMargin: retrieval.menu.scoreMargin,
+      },
+    } : {}),
   });
 }
 
