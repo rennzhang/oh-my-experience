@@ -170,8 +170,8 @@ export function baselineSetFingerprint(cards: BaselineCard[]): string {
 }
 
 export function renderBaselineCardBlock(card: BaselineCard): string {
-  const tag = card.libraryScope === "project" ? "[project]" : "[global]";
-  const applies = card.appliesTo.length ? `[applies: ${card.appliesTo.join(", ")}]` : "";
+  const tag = card.libraryScope === "project" ? "[项目]" : "[全局]";
+  const applies = card.appliesTo.length ? `[适用: ${card.appliesTo.join(", ")}]` : "";
   const heading = `${tag}${applies} ${card.title} (${card.id})`;
   const rule = String(card.rule || "").trim();
   if (!rule) return `- ${heading}`;

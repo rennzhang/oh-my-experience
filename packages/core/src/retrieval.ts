@@ -364,13 +364,13 @@ function renderRecallMenu(entries: RecallMenuEntry[], options: { maxCards: numbe
   const header = [
     "# OME 低置信召回目录",
     "",
-    "没有强命中。这是 active 卡的只读索引，不是匹配提醒。每条格式为 `[领域 · 操作阶段] 标题 (id)`，第二行是描述；`any` 表示该卡尚未标注操作阶段。只有确实相关才使用，并用 `ome experience show <id> --section rule` 取完整规则。",
+    "没有强命中。这是 active 卡的只读索引，不是匹配提醒。每条格式为 `[领域 · 操作阶段] 标题 (id)`，第二行是描述；`未标注` 表示该卡尚未标注操作阶段。只有确实相关才使用，并用 `ome experience show <id> --section rule` 取完整规则。",
   ].join("\n");
   const lines: string[] = [];
   const cardIds: string[] = [];
   let chars = 0;
   for (const entry of entries.slice(0, options.maxCards)) {
-    const ops = entry.ops.length ? entry.ops.join("/") : "any";
+    const ops = entry.ops.length ? entry.ops.join("/") : "未标注";
     const block = [
       `- [${entry.domain} · ${ops}] ${oneLine(entry.title, 80)} (${entry.id})`,
       `  描述：${oneLine(entry.summary, 120)}`,
@@ -781,8 +781,10 @@ function primaryContextReason(reasons: MatchReason[]): MatchReason | undefined {
 function contextBlock(result: MatchResult, index: number, copy: ContextCopy): string {
   const card = result.card;
   const domain = card.category || "未分类";
-  const ops = card.appliesTo?.length ? card.appliesTo.join(", ") : "any";
-  const marker = `[${domain}][${ops}][${card.risk || "medium"} risk][${card.recallPolicy || "should"}]`;
+  const ops = card.appliesTo?.length ? card.appliesTo.join(", ") : "未标注";
+  const risk = { low: "低", medium: "中", high: "高" }[card.risk || "medium"] || "中";
+  const policy = { must: "必须", should: "建议", summary: "摘要", off: "关闭" }[card.recallPolicy || "should"] || "建议";
+  const marker = `[${domain}][${ops}][${risk}风险][${policy}]`;
   const summary = card.summary || copy.noSummary;
   const useWhen = compactList(card.triggers, 3) || compactList(card.topics, 3) || copy.defaultUse;
   const notWhen = compactList(card.negativeTriggers, 2) || copy.defaultIgnore;

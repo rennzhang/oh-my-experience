@@ -197,7 +197,7 @@ test("applies_to round-trips, renders on the card header, and never scores", () 
     ...matches[0],
     card: matches[0].card,
   }], { maxChars: 2000 });
-  assert.match(rendered, /1\. \[测试\]\[verify, deliver\]\[medium risk\]\[should\]/);
+  assert.match(rendered, /1\. \[测试\]\[verify, deliver\]\[中风险\]\[建议\]/);
 
   // Real invariance check: clear the phase field on the stored card and compare
   // the same query. A stripped copy passed to the renderer proves nothing.
@@ -207,7 +207,7 @@ test("applies_to round-trips, renders on the card header, and never scores", () 
   assert.deepEqual(getCard(dataDir, "phase-card").appliesTo, []);
   assert.equal(scoreWithoutPhases, scoreWithPhases);
   const renderedBare = renderAdditionalContext(explainMatch(dataDir, "trigger-phase-card").matches, { maxChars: 2000 });
-  assert.match(renderedBare, /\[测试\]\[any\]\[medium risk\]\[should\]/);
+  assert.match(renderedBare, /\[测试\]\[未标注\]\[中风险\]\[建议\]/);
 });
 
 test("unknown applies_to values are a doctor error and many phases a warning", () => {
@@ -322,7 +322,7 @@ test("project baseline card wins over the global card with the same id", async (
     input: { prompt: "unrelated question", cwd: projectRoot, session_id: "project-session" },
   });
   const text = output.hookSpecificOutput.additionalContext;
-  assert.match(text, /- \[project\] Card shared-rule \(shared-rule\)/);
+  assert.match(text, /- \[项目\] Card shared-rule \(shared-rule\)/);
   assert.match(text, /Project wording\./);
   assert.doesNotMatch(text, /Global wording\./);
   assert.equal(text.match(/\(shared-rule\)/g).length, 1);
