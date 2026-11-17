@@ -197,7 +197,7 @@ test("applies_to round-trips, renders on the card header, and never scores", () 
     ...matches[0],
     card: matches[0].card,
   }], { maxChars: 2000 });
-  assert.match(rendered, /1\. \[medium risk\]\[should\]\[applies: verify, deliver\]/);
+  assert.match(rendered, /1\. \[测试\]\[verify, deliver\]\[medium risk\]\[should\]/);
 
   // Real invariance check: clear the phase field on the stored card and compare
   // the same query. A stripped copy passed to the renderer proves nothing.
@@ -207,7 +207,7 @@ test("applies_to round-trips, renders on the card header, and never scores", () 
   assert.deepEqual(getCard(dataDir, "phase-card").appliesTo, []);
   assert.equal(scoreWithoutPhases, scoreWithPhases);
   const renderedBare = renderAdditionalContext(explainMatch(dataDir, "trigger-phase-card").matches, { maxChars: 2000 });
-  assert.doesNotMatch(renderedBare, /\[applies:/);
+  assert.match(renderedBare, /\[测试\]\[any\]\[medium risk\]\[should\]/);
 });
 
 test("unknown applies_to values are a doctor error and many phases a warning", () => {

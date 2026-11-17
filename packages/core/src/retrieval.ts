@@ -12,7 +12,6 @@ import {
   RETRIEVAL_ENGINE_VERSION,
   RETRIEVAL_SCORER_VERSION,
 } from "./retrieval-contract.js";
-import { formatOperationPhases } from "./operation-phases.js";
 import { getSignalDefinition, isKnownSignalId } from "./signal-registry.js";
 import type { ProjectContext } from "./schema.js";
 import { cardSimilarity, type SimilarCardHint } from "./similarity.js";
@@ -37,6 +36,8 @@ export interface RetrievalCandidateDiagnostic {
   id: string;
   title: string;
   summary: string;
+  category: string;
+  appliesTo: string[];
   libraryScope: "global" | "project";
   score: number;
   rawScore: number;
@@ -296,6 +297,8 @@ interface RecallMenuEntry {
   id: string;
   title: string;
   summary: string;
+  domain: string;
+  ops: string[];
 }
 
 // The menu is a model-facing fallback, not another admission gate: it appears
@@ -317,6 +320,8 @@ export function buildRecallMenuFromCandidates(
       id: candidate.id,
       title: candidate.title,
       summary: candidate.summary,
+      domain: candidate.category || "未分类",
+      ops: candidate.appliesTo || [],
     })),
     options,
     candidates.length,
@@ -346,6 +351,8 @@ export function buildRecallMenu(
       id: item.card.id,
       title: item.card.title,
       summary: item.card.summary,
+      domain: item.card.category || "未分类",
+      ops: item.card.appliesTo || [],
     }));
   return renderRecallMenu(ranked, options, candidates.length);
 }
@@ -357,18 +364,22 @@ function renderRecallMenu(entries: RecallMenuEntry[], options: { maxCards: numbe
   const header = [
     "# OME Card Index (low-confidence recall)",
     "",
-    "No strong match was found. This is a read-only index of active cards, not a matched reminder: use a card only if it actually applies, and fetch its rule with `ome experience show <id> --section rule`.",
+    "No strong match was found. This is a read-only index of active cards, not a matched reminder. Each entry is `[领域 · 操作阶段] 标题 (id)`; its second line is the description and `any` means the card has no operation phases yet. Use a card only if it actually applies, then fetch its rule with `ome experience show <id> --section rule`.",
   ].join("\n");
   const lines: string[] = [];
   const cardIds: string[] = [];
   let chars = 0;
   for (const entry of entries.slice(0, options.maxCards)) {
-    const line = `- ${entry.id} — ${oneLine(entry.title, 80)}: ${oneLine(entry.summary, 110)}`;
-    // Whole-entry omission only, so a truncated line never looks like a card.
-    if (chars + line.length > options.maxChars) continue;
-    lines.push(line);
+    const ops = entry.ops.length ? entry.ops.join("/") : "any";
+    const block = [
+      `- [${entry.domain} · ${ops}] ${oneLine(entry.title, 80)} (${entry.id})`,
+      `  描述: ${oneLine(entry.summary, 120)}`,
+    ].join("\n");
+    // Whole-entry omission only, so a truncated entry never looks like a card.
+    if (chars + block.length + 1 > options.maxChars) continue;
+    lines.push(block);
     cardIds.push(entry.id);
-    chars += line.length;
+    chars += block.length + 1;
   }
   if (!lines.length) return { text: "", cardIds: [], chars: 0, available };
   return {
@@ -559,6 +570,8 @@ function withSelectionRejection(result: ScoredCard, rejectionReason: string): Sc
 function candidateDiagnostic(candidate: ScoredCard, selected: boolean): RetrievalCandidateDiagnostic {
   return {
     summary: candidate.card.summary,
+    category: candidate.card.category || "未分类",
+    appliesTo: candidate.card.appliesTo || [],
     id: candidate.card.id,
     title: candidate.card.title,
     libraryScope: candidate.card.libraryScope || "global",
@@ -754,8 +767,9 @@ function primaryContextReason(reasons: MatchReason[]): MatchReason | undefined {
 
 function contextBlock(result: MatchResult, index: number, copy: ContextCopy): string {
   const card = result.card;
-  const marker = `[${card.risk || "medium"} risk][${card.recallPolicy || "should"}]`;
-  const applies = card.appliesTo?.length ? `[applies: ${formatOperationPhases(card.appliesTo)}]` : "";
+  const domain = card.category || "未分类";
+  const ops = card.appliesTo?.length ? card.appliesTo.join(", ") : "any";
+  const marker = `[${domain}][${ops}][${card.risk || "medium"} risk][${card.recallPolicy || "should"}]`;
   const summary = card.summary || copy.noSummary;
   const useWhen = compactList(card.triggers, 3) || compactList(card.topics, 3) || copy.defaultUse;
   const notWhen = compactList(card.negativeTriggers, 2) || copy.defaultIgnore;
@@ -766,10 +780,16 @@ function contextBlock(result: MatchResult, index: number, copy: ContextCopy): st
   const similar = result.similarCards?.length
     ? `\n   ${copy.similar}: ${result.similarCards.map((item) => `${item.title} (${item.id})`).join(", ")}`
     : "";
+  const hasScopeDetails = card.applicability?.level !== "global"
+    || card.libraryScope === "project"
+    || (card.applicability?.excludeProjects || []).length > 0;
+  const scopeLine = hasScopeDetails
+    ? [`   ${copy.scope}: ${formatCardScope(card)}`]
+    : [];
   return [
-    `${index}. ${marker}${applies} ${card.title} (${card.id})`,
+    `${index}. ${marker} ${card.title} (${card.id})`,
     `   ${copy.summary}: ${oneLine(summary, 220)}`,
-    `   ${copy.scope}: ${formatCardScope(card)}`,
+    ...scopeLine,
     `   ${copy.useWhen}: ${useWhen}`,
     `   ${copy.ignoreWhen}: ${notWhen}`,
     `   ${copy.why}: ${why}`,

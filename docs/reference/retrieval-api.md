@@ -233,10 +233,11 @@ variant so it reuses the scores it already computed.
 
 The hook enables it only when `retrieval.menu.enabled` is true and either no
 card passed admission or the top match is below
-`minScore + retrieval.menu.scoreMargin`. The rendered block contains
-`id`, title, and a one-line summary; the model must fetch the rule with
-`ome experience show <id> --section rule` when a card applies. The menu has its
-own `maxChars` budget, and entries are omitted whole when they do not fit.
+`minScore + retrieval.menu.scoreMargin`. Each entry is rendered as
+`[field · operation phases] title (id)` followed by a description line; `any`
+means the card has no `applies_to` annotation yet. The model must fetch the rule
+with `ome experience show <id> --section rule` when a card applies. The menu has
+its own `maxChars` budget, and entries are omitted whole when they do not fit.
 
 The menu is not a match: `matched`, `selectionStage`, `renderedCardIds`, and
 precision/abstention metrics remain unchanged. Hook telemetry records it in the

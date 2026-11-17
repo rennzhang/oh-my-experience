@@ -12,7 +12,7 @@ contributors, or release safety.
 
 - Low-confidence recall menu: when `retrieval.menu.enabled` is true and a turn
   has no match (or only a weak one), the hook also injects a compact index of
-  active cards (`id`, title, one-line summary). The model decides whether a card
+  active cards (`id`, title, field, operation phases, description). The model
   applies and fetches the rule on demand. It has its own budget and never counts
   as a match; hook telemetry records a separate `menu` block.
 - A paraphrase recall suite (`tests/fixtures/eval/paraphrase.json`) records the
