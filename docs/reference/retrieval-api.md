@@ -166,7 +166,7 @@ ome match "Fix UI and validate in browser" --explain --json
       ]
     }
   ],
-  "additionalContext": "# OME Matched Experience Cards\\n\\nMatched cards are optional reminders, not required reuse.\\n- Choice: You may apply a whole card, use only the useful parts, or ignore any match that does not fit the task.\\n- Before acting: If a card helps, say one short sentence about what OME reminded you to consider, then proceed.\\n- Final: If any card was used, state how many cards were used and include only the applied `Final link if used` values; omit this line if none.\\n..."
+  "additionalContext": "# OME 命中的经验卡\\n\\n命中卡只是可选提醒，不要求照做。\\n- 选择：可以整张采用、只取有用部分，或忽略不贴合本次任务的卡。\\n- 行动前：如果有帮助，用一句话说明 OME 提醒你考虑了什么，然后继续。\\n- 收尾：如果用了卡，说明用了几张，并只附上实际采用的 `采用后链接`；没用就省略这一行。\\n..."
 }
 ```
 
@@ -202,14 +202,14 @@ only their declared targets. They are heuristic signals, not the final usage
 standard. Hook context renders natural-language criteria and match reasons
 instead of exposing hint ids.
 
-`additionalContext` uses a fixed English instruction frame and contains only
+`additionalContext` uses a fixed Chinese instruction frame and contains only
 compact index information. Card rule bodies are not injected. Matched cards are
 optional reminders, not proof that the agent used them. The frame gives the
 agent choice: apply a whole card, use useful parts, or ignore matches that do
 not fit. The agent should fetch the rule only when a card applies, and mention
 only cards it actually used in the final response. That disclosure line should
 state the number of OME experience cards used and include only the rendered
-`Final link if used` values.
+`采用后链接` values.
 Card titles are rendered as Markdown links to the relevant experience card
 paths.
 When a card declares `applies_to`, its header carries the phase label:

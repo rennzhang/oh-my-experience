@@ -186,7 +186,7 @@ test("CLI full lifecycle runs in temporary dataDir", () => {
   const explained = json(run(["match", "修复 UI 并做 浏览器验证", "--explain", "--data-dir", dataDir, "--json"]));
   assert.equal(explained.matches[0].id, cardId);
   assert.ok(explained.matches[0].reasons.length > 0);
-  assert.match(explained.additionalContext, new RegExp(`Rule: ome experience show ${cardId} --section rule`));
+  assert.match(explained.additionalContext, new RegExp(`完整规则：ome experience show ${cardId} --section rule`));
   assert.doesNotMatch(explained.additionalContext, obsoleteDisclosurePattern);
   const suiteFile = path.join(dataDir, "recall-suite.json");
   fs.writeFileSync(suiteFile, JSON.stringify({ cases: [{ id: "ui", prompt: "修复 UI 并做 浏览器验证", expectedCards: [cardId] }] }), "utf8");
@@ -1609,7 +1609,7 @@ test("hook run applies project scope from real cwd payload", () => {
     input: JSON.stringify({ prompt: "project cwd browser", cwd: appDir, session_id: "s1" }),
   }));
   assert.ok(hit.hookSpecificOutput.additionalContext.includes("Project cwd browser card"));
-  assert.ok(hit.hookSpecificOutput.additionalContext.includes("state how many cards were used"));
+  assert.ok(hit.hookSpecificOutput.additionalContext.includes("如果用了卡，说明用了几张"));
   assert.doesNotMatch(hit.hookSpecificOutput.additionalContext, obsoleteDisclosurePattern);
   assert.ok(hit.hookSpecificOutput.additionalContext.includes(`[Project cwd browser card](<${path.join(dataDir, "experiences", "active", `${cardId}.md`)}>)`));
   const miss = json(run(["hook", "run", "--data-dir", dataDir, "--json"], {

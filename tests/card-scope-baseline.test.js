@@ -468,8 +468,8 @@ test("baseline rule text cannot mark a matched card as rendered", async () => {
 
   const output = await runHook({ dataDir, input: { prompt: "match rule trigger", session_id: "render-session" } });
   const text = output.hookSpecificOutput.additionalContext;
-  assert.match(text, /# OME Baseline Experience/);
-  assert.doesNotMatch(text, /# OME Matched Experience Cards/);
+  assert.match(text, /# OME 常驻经验/);
+  assert.doesNotMatch(text, /# OME 命中的经验卡/);
   const event = lastHookEvent(dataDir);
   assert.deepEqual(event.renderedCardIds, []);
   assert.equal(event.rendered, false);

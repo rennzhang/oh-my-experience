@@ -2,70 +2,51 @@
 
 ## Rule
 
-OME framework instructions stay English. Card content targets English or
-Chinese according to the card approval context. User-visible OME recall prose
-uses the agent's normal response-language behavior; the hook frame does not add
-explicit language instructions.
+This library is self-use. Model-facing OME prose is Chinese: the hook frame, the
+low-confidence menu, and every field label. Do not maintain a parallel English
+frame; bilingual support is deferred until external users exist.
 
-## English Framework
+## Framework Surfaces
 
-Keep these surfaces English:
+Chinese:
 
-- skill instructions and reference files
-- CLI framework output and help text
-- JSON field names and machine contracts
-- fixed hook additional-context instructions
-- hook labels such as `Summary`, `Use if`, `Ignore if`, `Rule`, and
-  `Final link if used`
+- hook additional-context frame and field labels (`摘要`, `适用`, `不适用`,
+  `完整规则`, `采用后链接`)
+- low-confidence menu header and descriptions
+- baseline framing
 
-These are product instructions, not experience content.
+English is still fine for:
+
+- code identifiers, JSON field names, and machine contracts
+- CLI command names and flags
+- historical documentation that is not injected into a prompt
 
 ## Card Content
 
-Experience card content uses the language chosen when the card is created or
-approved. Do not translate it only because the surrounding OME frame is English.
+Card content defaults to Chinese. Use English when the source wording is
+English-only or the technical term is clearer in English. Do not translate card
+content in the hook hot path.
 
-This includes `title`, `summary`, criteria, triggers, topics, `rule`, and
-review-page draft text.
+Choose the language by future recall fit:
 
-Choose the card language by future recall fit:
-
-- Chinese user/source wording -> Chinese card by default.
-- English user/source wording -> English card by default.
-- Mixed source -> choose the clearer future recall language.
-- Explicit user preference overrides the default, within English or Chinese.
+- Chinese user/source wording -> Chinese card.
+- English-only source wording -> English card is acceptable.
+- Mixed source -> choose the language the user is likely to use next time.
 
 If source material is in another language, preserve original wording as evidence
-when useful, but write the approved card in English or Chinese. `auto` and
-`mixed` are compatibility or detection states; newly approved cards should
-settle on English or Chinese content.
-
-## Evidence
-
-Evidence may preserve the original language for user corrections, acceptance or
-rejection wording, source snippets, counterexamples, and retrospective audit
-notes. Do not translate direct quotes just to make audit records uniform.
+when useful, but write the card in Chinese (or English when unavoidable).
 
 ## Agent Output
 
-The injected prompt is English framework text, but it does not need a language
-rule for user-visible recall output. Agents normally answer in the user's
-language, and OME should not spend hook context restating that default.
+The injected prompt is Chinese. Agents answer in the user's language; OME does
+not restate a response-language rule in the hook.
 
-This includes:
-
-- the short "OME reminded me..." style sentence before acting
-- the final line that says how many OME experience cards were actually used
-- retrospective or scan-result prose shown to the user
-
-Keep the disclosure semantics stable: list only cards actually used, and link
-only their `Final link if used` values. Do not force a fixed English wording for
-that user-visible line.
+Disclosure semantics stay stable: list only cards actually used, and link only
+their `采用后链接` values.
 
 ## Do Not
 
 - Do not add runtime language settings for hook additional context.
 - Do not translate card content in the hook hot path.
-- Do not rewrite existing cards only to match the English frame.
-- Do not treat mixed-language additional context as a failure when the mixed
-  part is user-authored card content.
+- Do not keep two versions of the same frame to serve different languages.
+- Do not treat English technical terms inside a Chinese card as a failure.

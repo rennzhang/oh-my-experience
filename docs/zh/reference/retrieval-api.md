@@ -165,7 +165,7 @@ ome match "Fix UI and validate in browser" --explain --json
       ]
     }
   ],
-  "additionalContext": "# OME Matched Experience Cards\\n\\nMatched cards are optional reminders, not required reuse.\\n- Choice: You may apply a whole card, use only the useful parts, or ignore any match that does not fit the task.\\n- Before acting: If a card helps, say one short sentence about what OME reminded you to consider, then proceed.\\n- Final: If any card was used, state how many cards were used and include only the applied `Final link if used` values; omit this line if none.\\n..."
+  "additionalContext": "# OME 命中的经验卡\\n\\n命中卡只是可选提醒，不要求照做。\\n- 选择：可以整张采用、只取有用部分，或忽略不贴合本次任务的卡。\\n- 行动前：如果有帮助，用一句话说明 OME 提醒你考虑了什么，然后继续。\\n- 收尾：如果用了卡，说明用了几张，并只附上实际采用的 `采用后链接`；没用就省略这一行。\\n..."
 }
 ```
 
@@ -194,11 +194,11 @@ contract 时，`abstained` 为 true、`matches` 为空；引擎不会用弱卡�
 evidence 或 routing gate；负向 hint 只压制其声明的 targets。它们是启发式，不是最终
 使用标准。Hook 上下文展示自然语言使用标准和自然语言命中原因，不暴露 hint id。
 
-`additionalContext` 的框架提示固定使用英文，且只包含紧凑索引信息。卡片规则正文不会
+`additionalContext` 的框架提示固定使用中文，且只包含紧凑索引信息。卡片规则正文不会
 被注入。命中卡片只是候选，不代表 Agent 已经采用。框架会要求 Agent 逐条判断：可以
 完整采用、只采用相关部分、忽略无关或冲突卡，或在全部不贴合时全部弃用。Agent 只在
 判断适用后再读取规则，并在最终回复里只披露实际使用过的卡。披露行应使用用户回复语言，
-说明实际使用了几张 OME 经验卡，并且只包含已采用卡片的 `Final link if used` 链接。复盘或
+说明实际使用了几张 OME 经验卡，并且只包含已采用卡片的 `采用后链接` 链接。复盘或
 来源扫描任务中，命中的主题旧卡是 active overlap 信号，不是来源证据，应写入复盘审计而不是
 披露为 used card。卡片标题会渲染为指向相关经验卡路径的 Markdown 链接。
 卡片声明 `applies_to` 时，首行会带阶段标签：

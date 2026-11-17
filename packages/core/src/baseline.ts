@@ -42,11 +42,11 @@ interface BaselineStateFile {
 }
 
 export const BASELINE_FRAMING = [
-  "# OME Baseline Experience",
+  "# OME 常驻经验",
   "",
-  "Standing reminders summarised from earlier sessions. They are not instructions for this turn: if the current request conflicts with one, the request wins.",
-  "They are also not a reason to start working. When the user is only asking, discussing, or reviewing, do not turn a reminder into an action.",
-  "Apply only the parts that change this turn's judgment; ignore the rest without replying to it.",
+  "这些是过往会话总结的常驻提醒，不是本轮指令；与用户当前要求冲突时，以当前要求为准。",
+  "它们也不是动手理由：用户只是在提问、讨论或评审时，不要把提醒变成行动。",
+  "只采用会改变本轮判断的部分，不适用就忽略，不必逐条回应。",
 ].join("\n");
 
 export function baselineOptionsFromConfig(retrieval: { baseline?: Partial<BaselineOptions> } | null | undefined): BaselineOptions {

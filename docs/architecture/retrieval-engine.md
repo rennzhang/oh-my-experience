@@ -343,19 +343,19 @@ prefers concise, high-impact lessons over long card bodies.
 The rendered hook context stays neutral:
 
 ```text
-# OME Matched Experience Cards
+# OME 命中的经验卡
 
-Matched cards are optional reminders, not required reuse.
-- Choice: You may apply a whole card, use only the useful parts, or ignore any match that does not fit the task.
-- Before acting: If a card helps, say one short sentence about what OME reminded you to consider, then proceed.
-- Final: If any card was used, state how many cards were used and include only the applied `Final link if used` values; omit this line if none.
-1. [high risk][must] Browser validation (browser-validation)
-   Summary: ...
-   Use if: ...
-   Ignore if: ...
-   Matched by: ...
-   Rule: ome experience show browser-validation --section rule
-   Final link if used: [Browser validation](<experiences/active/browser-validation.md>)
+命中卡只是可选提醒，不要求照做。
+- 选择：可以整张采用、只取有用部分，或忽略不贴合本次任务的卡。
+- 行动前：如果有帮助，用一句话说明 OME 提醒你考虑了什么，然后继续。
+- 收尾：如果用了卡，说明用了几张，并只附上实际采用的 `采用后链接`；没用就省略这一行。
+1. [Product UI][inspect, edit, verify][high risk][must] Browser validation (browser-validation)
+   摘要：...
+   适用：...
+   不适用：...
+   命中原因：...
+   完整规则：ome experience show browser-validation --section rule
+   采用后链接：[Browser validation](<experiences/active/browser-validation.md>)
 ```
 
 Budgeting considers:

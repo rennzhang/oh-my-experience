@@ -795,23 +795,23 @@ test("hook context is neutral and carries scope hints", () => {
   });
   const matches = matchCards(dataDir, "neutral hook context");
   const context = renderAdditionalContext(matches, { maxChars: 2000 });
-  assert.match(context, /# OME Matched Experience Cards/);
-  assert.match(context, /Matched cards are optional reminders, not required reuse/);
-  assert.match(context, /- Choice: You may apply a whole card, use only the useful parts, or ignore any match that does not fit the task/);
-  assert.match(context, /- Before acting: If a card helps, say one short sentence about what OME reminded you to consider, then proceed/);
-  assert.match(context, /- Final: If any card was used, state how many cards were used and include only the applied `Final link if used` values/);
+  assert.match(context, /# OME 命中的经验卡/);
+  assert.match(context, /命中卡只是可选提醒，不要求照做/);
+  assert.match(context, /- 选择：可以整张采用、只取有用部分，或忽略不贴合本次任务的卡/);
+  assert.match(context, /- 行动前：如果有帮助，用一句话说明 OME 提醒你考虑了什么/);
+  assert.match(context, /- 收尾：如果用了卡，说明用了几张/);
   assert.doesNotMatch(context, /Retrospectives\/source scans/);
-  assert.match(context, /Summary: Keep hook output neutral/);
-  assert.match(context, /Rule: ome experience show neutral-context --section rule/);
-  assert.match(context, /Use if: neutral hook context/);
-  assert.match(context, /Ignore if: unrelated task/);
-  assert.match(context, /Final link if used: \[Neutral context wording\]\(<experiences\/active\/neutral-context\.md>\)/);
+  assert.match(context, /摘要：Keep hook output neutral/);
+  assert.match(context, /完整规则：ome experience show neutral-context --section rule/);
+  assert.match(context, /适用：neutral hook context/);
+  assert.match(context, /不适用：unrelated task/);
+  assert.match(context, /采用后链接：\[Neutral context wording\]\(<experiences\/active\/neutral-context\.md>\)/);
   assert.doesNotMatch(context, /Candidate links:/);
   assert.doesNotMatch(context, obsoleteDisclosurePattern);
   assert.doesNotMatch(context, /must follow/i);
 });
 
-test("hook context keeps Chinese card content inside the English frame", () => {
+test("hook context keeps Chinese card content inside the Chinese frame", () => {
   const dataDir = tmpDir("context-chinese-card");
   initializeDataDir({ dataDir });
   removeStarterCards(dataDir);
@@ -835,12 +835,12 @@ test("hook context keeps Chinese card content inside the English frame", () => {
   const matches = matchCards(dataDir, "请做 浏览器验证");
   assert.equal(matches[0]?.card.id, "chinese-context");
   const context = renderAdditionalContext(matches, { maxChars: 2000 });
-  assert.match(context, /# OME Matched Experience Cards/);
-  assert.match(context, /Summary: 当 UI 改动影响用户路径时/);
-  assert.match(context, /Rule: ome experience show chinese-context --section rule/);
-  assert.match(context, /Use if: 浏览器验证/);
-  assert.match(context, /Ignore if: 纯后端/);
-  assert.match(context, /Final link if used: \[浏览器验证\]\(<experiences\/active\/chinese-context\.md>\)/);
+  assert.match(context, /# OME 命中的经验卡/);
+  assert.match(context, /摘要：当 UI 改动影响用户路径时/);
+  assert.match(context, /完整规则：ome experience show chinese-context --section rule/);
+  assert.match(context, /适用：浏览器验证/);
+  assert.match(context, /不适用：纯后端/);
+  assert.match(context, /采用后链接：\[浏览器验证\]\(<experiences\/active\/chinese-context\.md>\)/);
   assert.doesNotMatch(context, obsoleteDisclosurePattern);
 });
 
@@ -878,8 +878,8 @@ test("candidate links include all rendered cards without claiming usage", () => 
   const matches = matchCards(dataDir, "alpha-mounted-validation beta-mounted-validation");
   assert.equal(matches.length, 2);
   const context = renderAdditionalContext(matches);
-  assert.match(context, /state how many cards were used and include only the applied `Final link if used` values/);
-  assert.match(context, /Final link if used/);
+  assert.match(context, /如果用了卡，说明用了几张/);
+  assert.match(context, /采用后链接/);
   assert.doesNotMatch(context, obsoleteDisclosurePattern);
   assert.match(context, /\[Alpha mounted card\]\(<experiences\/active\/alpha-mounted-card\.md>\)/);
   assert.match(context, /\[Beta mounted card\]\(<experiences\/active\/beta-mounted-card\.md>\)/);
@@ -1353,7 +1353,7 @@ test("global cards honor exclude_projects before scoring", () => {
   assert.equal(ids(packageOnly).includes("no-spec-ui-polish"), false);
   assert.equal(ids(other).includes("no-spec-ui-polish"), true);
   assert.equal(ids(null).includes("no-spec-ui-polish"), true);
-  assert.match(renderAdditionalContext(matchCards(dataDir, prompt, { projectContext: other })), /exclude schoolroom/);
+  assert.match(renderAdditionalContext(matchCards(dataDir, prompt, { projectContext: other })), /排除 schoolroom/);
 
   const candidate = candidateFromLesson("run-exclude", {
     title: "No-spec UI polish",

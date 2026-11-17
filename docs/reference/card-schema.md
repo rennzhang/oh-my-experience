@@ -95,23 +95,20 @@ short enough for hook context, but complete enough for model judgment.
 
 ## Language
 
-Card fields use the language chosen when the card is created or approved. OME
-currently supports only English and Chinese for approved card content and
-user-visible recall output. The fixed hook frame around card fields stays
-English, but user-authored card content is not translated in the hot path. The
-prompt frame keeps recall-disclosure semantics explicit without adding response
-language instructions.
-Direct source evidence may keep its original language in retrospective audit
-records. Cross-language recall should be handled through triggers, aliases, and
-preserved technical tokens, not hook-time translation.
+This is a self-use library: model-facing OME prose is Chinese. Card content
+defaults to Chinese; English content is allowed when the source wording is
+English. There is no parallel bilingual frame to maintain.
 
-Card language is also a recall signal. Prefer the language that matches how the
-user will likely ask for the same workflow later. For Chinese source evidence
-and Chinese user phrasing, a Chinese `summary`, `criteria`, and triggers often
-preserve the most useful recall anchors.
+The hook frame, menu, and field labels are fixed Chinese. User-authored card
+content is not translated in the hot path. If a card is written in English, the
+Chinese frame around it stays unchanged.
 
-`auto` and `mixed` are compatibility or internal detection states. New approved
-cards should use `en` or `zh` content.
+Cross-language recall is handled with triggers and aliases when it matters, not
+with a hook-time translation layer. Direct source evidence may keep its original
+language in retrospective audit records.
+
+`auto` and `mixed` remain compatibility states. New cards should use `zh`, or
+`en` when the source is English-only.
 
 ## Retrieval Fields
 

@@ -362,9 +362,9 @@ function renderRecallMenu(entries: RecallMenuEntry[], options: { maxCards: numbe
     return { text: "", cardIds: [], chars: 0, available };
   }
   const header = [
-    "# OME Card Index (low-confidence recall)",
+    "# OME 低置信召回目录",
     "",
-    "No strong match was found. This is a read-only index of active cards, not a matched reminder. Each entry is `[领域 · 操作阶段] 标题 (id)`; its second line is the description and `any` means the card has no operation phases yet. Use a card only if it actually applies, then fetch its rule with `ome experience show <id> --section rule`.",
+    "没有强命中。这是 active 卡的只读索引，不是匹配提醒。每条格式为 `[领域 · 操作阶段] 标题 (id)`，第二行是描述；`any` 表示该卡尚未标注操作阶段。只有确实相关才使用，并用 `ome experience show <id> --section rule` 取完整规则。",
   ].join("\n");
   const lines: string[] = [];
   const cardIds: string[] = [];
@@ -373,7 +373,7 @@ function renderRecallMenu(entries: RecallMenuEntry[], options: { maxCards: numbe
     const ops = entry.ops.length ? entry.ops.join("/") : "any";
     const block = [
       `- [${entry.domain} · ${ops}] ${oneLine(entry.title, 80)} (${entry.id})`,
-      `  描述: ${oneLine(entry.summary, 120)}`,
+      `  描述：${oneLine(entry.summary, 120)}`,
     ].join("\n");
     // Whole-entry omission only, so a truncated entry never looks like a card.
     if (chars + block.length + 1 > options.maxChars) continue;
@@ -750,15 +750,28 @@ function normalizeModulePath(value: string | null | undefined): string | null {
   return normalized || ".";
 }
 
+const REASON_FIELD_COPY: Record<string, string> = {
+  triggers: "触发词",
+  title: "标题",
+  aliases: "别名",
+  topics: "主题",
+  category: "领域",
+  summary: "摘要",
+  intentModes: "意图",
+  requiredSignals: "必要信号",
+  blockedSignals: "负向信号",
+  ruleSignals: "匹配信号",
+};
+
 function formatReason(reasonItem: MatchReason | string | undefined): string {
   if (!reasonItem) return "";
   if (typeof reasonItem === "string") return reasonItem;
   if (reasonItem.field === "ruleSignals") return signalReasonLabel(reasonItem.term);
-  return `${reasonItem.field}:${reasonItem.term}`;
+  return `${REASON_FIELD_COPY[reasonItem.field] || reasonItem.field}：${reasonItem.term}`;
 }
 
 function signalReasonLabel(signal: string): string {
-  return getSignalDefinition(signal)?.reason || "matched by an internal recall hint";
+  return getSignalDefinition(signal)?.reason || "内部召回信号命中";
 }
 
 function primaryContextReason(reasons: MatchReason[]): MatchReason | undefined {
@@ -778,41 +791,41 @@ function contextBlock(result: MatchResult, index: number, copy: ContextCopy): st
     ? `ome experience show ${card.id} --scope project --section rule`
     : `ome experience show ${card.id} --section rule`;
   const similar = result.similarCards?.length
-    ? `\n   ${copy.similar}: ${result.similarCards.map((item) => `${item.title} (${item.id})`).join(", ")}`
+    ? `\n   ${copy.similar}：${result.similarCards.map((item) => `${item.title} (${item.id})`).join(", ")}`
     : "";
   const hasScopeDetails = card.applicability?.level !== "global"
     || card.libraryScope === "project"
     || (card.applicability?.excludeProjects || []).length > 0;
   const scopeLine = hasScopeDetails
-    ? [`   ${copy.scope}: ${formatCardScope(card)}`]
+    ? [`   ${copy.scope}：${formatCardScope(card)}`]
     : [];
   return [
     `${index}. ${marker} ${card.title} (${card.id})`,
-    `   ${copy.summary}: ${oneLine(summary, 220)}`,
+    `   ${copy.summary}：${oneLine(summary, 220)}`,
     ...scopeLine,
-    `   ${copy.useWhen}: ${useWhen}`,
-    `   ${copy.ignoreWhen}: ${notWhen}`,
-    `   ${copy.why}: ${why}`,
-    `   ${copy.fullCard}: ${command}`,
-    `   ${copy.finalLink}: ${cardMarkdownLink(card)}${similar}`,
+    `   ${copy.useWhen}：${useWhen}`,
+    `   ${copy.ignoreWhen}：${notWhen}`,
+    `   ${copy.why}：${why}`,
+    `   ${copy.fullCard}：${command}`,
+    `   ${copy.finalLink}：${cardMarkdownLink(card)}${similar}`,
   ].join("\n");
 }
 
 function contextCopy(): ContextCopy {
   return {
-    heading: "# OME Matched Experience Cards\n\nMatched cards are optional reminders, not required reuse.",
-    finalReport: "- Choice: You may apply a whole card, use only the useful parts, or ignore any match that does not fit the task.\n- Before acting: If a card helps, say one short sentence about what OME reminded you to consider, then proceed.\n- Final: If any card was used, state how many cards were used and include only the applied `Final link if used` values; omit this line if none.",
-    summary: "Summary",
-    scope: "Scope",
-    useWhen: "Use if",
-    ignoreWhen: "Ignore if",
-    why: "Matched by",
-    fullCard: "Rule",
-    finalLink: "Final link if used",
-    similar: "Similar cards omitted",
-    noSummary: "No summary.",
-    defaultUse: "directly matches this task",
-    defaultIgnore: "unrelated to the task",
+    heading: "# OME 命中的经验卡\n\n命中卡只是可选提醒，不要求照做。",
+    finalReport: "- 选择：可以整张采用、只取有用部分，或忽略不贴合本次任务的卡。\n- 行动前：如果有帮助，用一句话说明 OME 提醒你考虑了什么，然后继续。\n- 收尾：如果用了卡，说明用了几张，并只附上实际采用的 `采用后链接`；没用就省略这一行。",
+    summary: "摘要",
+    scope: "范围",
+    useWhen: "适用",
+    ignoreWhen: "不适用",
+    why: "命中原因",
+    fullCard: "完整规则",
+    finalLink: "采用后链接",
+    similar: "相似卡已省略",
+    noSummary: "无摘要。",
+    defaultUse: "直接匹配本次任务",
+    defaultIgnore: "与任务无关",
   };
 }
 
@@ -820,12 +833,12 @@ function formatCardScope(card: CardIndexEntry): string {
   const applicability = card.applicability || { level: "global" };
   const level = applicability.level || card.libraryScope || "global";
   const exclusions = uniqueNonEmpty(applicability.excludeProjects);
-  const exclusionSuffix = exclusions.length ? `; exclude ${exclusions.join(", ")}` : "";
+  const exclusionSuffix = exclusions.length ? `；排除 ${exclusions.join(", ")}` : "";
   if (level === "global") {
-    const base = card.libraryScope === "project" ? "project library, global card" : "global";
+    const base = card.libraryScope === "project" ? "项目库中的全局卡" : "全局";
     return `${base}${exclusionSuffix}`;
   }
-  const parts: string[] = [level];
+  const parts: string[] = [level === "project-family" ? "项目族" : "项目"];
   const projectTargets = uniqueNonEmpty([
     applicability.projectKey,
     ...(applicability.projectKeys || []),

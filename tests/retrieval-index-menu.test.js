@@ -111,9 +111,9 @@ test("the low-confidence menu is opt-in and appears only when matching is weak",
     input: { prompt: "completely unrelated", session_id: "menu-weak" },
   });
   const weakContext = weak.hookSpecificOutput?.additionalContext || "";
-  assert.match(weakContext, /# OME Card Index \(low-confidence recall\)/);
+  assert.match(weakContext, /# OME 低置信召回目录/);
   assert.match(weakContext, /- \[测试 · any\] Card menu-card \(menu-card\)/);
-  assert.match(weakContext, /描述: Use this when the menu test runs\./);
+  assert.match(weakContext, /描述：Use this when the menu test runs\./);
   assert.match(weakContext, /menu-card/);
   const weakEvent = lastHookEvent(dataDir);
   assert.equal(weakEvent.menu.injected, true);
@@ -125,7 +125,7 @@ test("the low-confidence menu is opt-in and appears only when matching is weak",
     input: { prompt: "menu-card trigger", session_id: "menu-strong" },
   });
   const strongContext = strong.hookSpecificOutput?.additionalContext || "";
-  assert.match(strongContext, /# OME Matched Experience Cards/);
+  assert.match(strongContext, /# OME 命中的经验卡/);
   assert.doesNotMatch(strongContext, /# OME Card Index/);
   assert.equal(lastHookEvent(dataDir).menu.injected, false);
 });
