@@ -1,7 +1,7 @@
 import path from "node:path";
 import { buildCardIndex, type CardIndexEntry } from "./cards.js";
 import type { ExperienceLibrary } from "./library-stack.js";
-import { buildQueryPlan, buildTaskEnvelope } from "./matcher.js";
+import { buildQueryPlan, buildTaskEnvelope, normalize, tokenize } from "./matcher.js";
 import { projectFamilyKey } from "./project-context.js";
 import { buildScoringCorpus, scoreDocument, type MatchReason, type ScoredCard } from "./retrieval-scoring.js";
 import {
@@ -283,6 +283,7 @@ function explainMatchedCards(prompt: string, detailed: DetailedMatchResult, opti
 export interface RecallMenuOptions {
   maxCards: number;
   maxChars: number;
+  threshold?: number;
   projectContext?: ProjectContext | null;
 }
 
@@ -309,22 +310,104 @@ export function shouldOfferRecallMenu(matches: MatchResult[], threshold: number,
   return topScore < threshold + Math.max(0, scoreMargin);
 }
 
-// Rendering from already-scored candidates keeps the hook from tokenizing and
-// scoring the whole library a second time on a low-confidence turn.
-export function buildRecallMenuFromCandidates(
-  candidates: RetrievalCandidateDiagnostic[],
-  options: { maxCards: number; maxChars: number },
-): RecallMenuResult {
-  return renderRecallMenu(
-    candidates.slice(0, options.maxCards).map((candidate) => ({
+// The fallback menu is relevance-filtered, not a zero-signal dump. A card
+// enters only when it is a weak hit, shares the query domain, or matches the
+// operation phase; character budget can shorten a description but never
+// replaces relevance as the selection rule.
+const MENU_SOFT_REJECTION = /^(below-threshold|insufficient-independent-evidence|post-selection:)/;
+const INTENT_PHASES: Record<string, string[]> = {
+  execute: ["edit"],
+  review: ["inspect", "verify"],
+  debug: ["inspect", "edit"],
+  plan: ["inspect"],
+  operate: ["deliver"],
+  discuss: ["communicate"],
+  explain: ["communicate"],
+};
+
+interface RecallMenuContext {
+  intentModes: string[];
+  queryText: string;
+  queryTokens: Set<string>;
+}
+
+interface RecallMenuMatch {
+  entry: RecallMenuEntry;
+  rank: number;
+}
+
+function recallMenuContext(prompt: string): RecallMenuContext {
+  const envelope = buildTaskEnvelope(prompt);
+  const plan = buildQueryPlan(envelope);
+  return {
+    intentModes: envelope.intentModes || [],
+    queryText: normalize(plan.queryVariants.map((variant) => variant.text).join(" ")),
+    queryTokens: new Set(plan.tokens.keys()),
+  };
+}
+
+function menuDomainHit(category: string, context: RecallMenuContext): boolean {
+  const normalized = normalize(category);
+  if (!normalized || normalized === "未分类") return false;
+  if (context.queryText.includes(normalized)) return true;
+  return tokenize(normalized)
+    .filter((token) => token.length >= 2)
+    .some((token) => context.queryTokens.has(token));
+}
+
+function menuMatch(
+  candidate: RetrievalCandidateDiagnostic,
+  context: RecallMenuContext,
+  phases: Set<string>,
+): RecallMenuMatch | null {
+  // A hard recall gate (negative trigger, blocked signal, intent mismatch)
+  // must never be re-introduced by the fallback index.
+  if (!candidate.eligible && candidate.rejectionReason && !MENU_SOFT_REJECTION.test(candidate.rejectionReason)) {
+    return null;
+  }
+  const phaseHits = (candidate.appliesTo || []).filter((phase) => phases.has(phase));
+  const domainHit = menuDomainHit(candidate.category || "", context);
+  const lexicalHit = candidate.score > 0;
+  if (!candidate.eligible && !phaseHits.length && !domainHit && !lexicalHit) return null;
+  const rank = candidate.eligible
+    ? 1000 + candidate.score
+    : phaseHits.length * 40 + (domainHit ? 25 : 0) + Math.min(candidate.rawScore, 100);
+  return {
+    entry: {
       id: candidate.id,
       title: candidate.title,
       summary: candidate.summary,
       domain: candidate.category || "未分类",
       ops: candidate.appliesTo || [],
-    })),
+    },
+    rank,
+  };
+}
+
+function selectMenuEntries(
+  candidates: RetrievalCandidateDiagnostic[],
+  prompt: string,
+): RecallMenuMatch[] {
+  const context = recallMenuContext(prompt);
+  const phases = new Set(context.intentModes.flatMap((mode) => INTENT_PHASES[mode] || []));
+  return candidates
+    .map((candidate) => menuMatch(candidate, context, phases))
+    .filter((match): match is RecallMenuMatch => Boolean(match))
+    .sort((left, right) => right.rank - left.rank || left.entry.id.localeCompare(right.entry.id));
+}
+
+// Rendering from already-scored candidates keeps the hook from tokenizing and
+// scoring the whole library a second time on a low-confidence turn.
+export function buildRecallMenuFromCandidates(
+  candidates: RetrievalCandidateDiagnostic[],
+  prompt: string,
+  options: { maxCards: number; maxChars: number },
+): RecallMenuResult {
+  const matches = selectMenuEntries(candidates, prompt);
+  return renderRecallMenu(
+    matches.map((match) => match.entry),
     options,
-    candidates.length,
+    matches.length,
   );
 }
 
@@ -344,17 +427,16 @@ export function buildRecallMenu(
   }
   const plan = buildQueryPlan(buildTaskEnvelope(prompt));
   const corpus = buildScoringCorpus(candidates);
-  const ranked = corpus
-    .map((doc) => scoreDocument(doc, plan, corpus.length))
-    .sort((left, right) => right.score - left.score || left.card.id.localeCompare(right.card.id))
-    .map((item) => ({
-      id: item.card.id,
-      title: item.card.title,
-      summary: item.card.summary,
-      domain: item.card.category || "未分类",
-      ops: item.card.appliesTo || [],
-    }));
-  return renderRecallMenu(ranked, options, candidates.length);
+  const threshold = options.threshold ?? DEFAULT_RETRIEVAL_THRESHOLD;
+  const evaluated = corpus.map((doc) =>
+    applyAdmissionContract(scoreDocument(doc, plan, corpus.length), threshold)
+  );
+  const matches = selectMenuEntries(evaluated.map((item) => candidateDiagnostic(item, false)), prompt);
+  return renderRecallMenu(
+    matches.map((match) => match.entry),
+    options,
+    matches.length,
+  );
 }
 
 function renderRecallMenu(entries: RecallMenuEntry[], options: { maxCards: number; maxChars: number }, available: number): RecallMenuResult {
@@ -364,22 +446,29 @@ function renderRecallMenu(entries: RecallMenuEntry[], options: { maxCards: numbe
   const header = [
     "# OME 低置信召回目录",
     "",
-    "没有强命中。这是 active 卡的只读索引，不是匹配提醒。每条格式为 `[领域 · 操作阶段] 标题 (id)`，第二行是描述；`未标注` 表示该卡尚未标注操作阶段。只有确实相关才使用，并用 `ome experience show <id> --section rule` 取完整规则。",
+    "没有强命中。这是按相关性筛选的 active 卡索引，不是匹配提醒。每条格式为 `[领域 · 操作阶段] 标题 (id)`，第二行是描述；`未标注` 表示该卡尚未标注操作阶段。只有确实相关才使用，并用 `ome experience show <id> --section rule` 取完整规则。",
   ].join("\n");
   const lines: string[] = [];
   const cardIds: string[] = [];
   let chars = 0;
   for (const entry of entries.slice(0, options.maxCards)) {
     const ops = entry.ops.length ? entry.ops.join("/") : "未标注";
-    const block = [
-      `- [${entry.domain} · ${ops}] ${oneLine(entry.title, 80)} (${entry.id})`,
-      `  描述：${oneLine(entry.summary, 120)}`,
-    ].join("\n");
-    // Whole-entry omission only, so a truncated entry never looks like a card.
-    if (chars + block.length + 1 > options.maxChars) continue;
+    const headerLine = `- [${entry.domain} · ${ops}] ${oneLine(entry.title, 80)} (${entry.id})`;
+    const separator = lines.length ? 1 : 0;
+    const remaining = options.maxChars - chars - separator;
+    if (remaining < headerLine.length) continue;
+    const summary = oneLine(entry.summary, 120);
+    const prefix = "\n  描述：";
+    const descriptionBudget = remaining - headerLine.length - prefix.length;
+    let block = headerLine;
+    if (summary && descriptionBudget >= 8) {
+      block += prefix + (summary.length <= descriptionBudget
+        ? summary
+        : `${summary.slice(0, descriptionBudget - 1)}…`);
+    }
     lines.push(block);
     cardIds.push(entry.id);
-    chars += block.length + 1;
+    chars += block.length + separator;
   }
   if (!lines.length) return { text: "", cardIds: [], chars: 0, available };
   return {

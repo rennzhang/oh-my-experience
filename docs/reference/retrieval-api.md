@@ -227,17 +227,22 @@ missing match for such a card is explainable.
 ## Low-Confidence Menu
 
 `buildRecallMenu(cards, prompt, options)` and
-`buildRecallMenuFromCandidates(candidates, options)` render a compact index of
+`buildRecallMenuFromCandidates(candidates, prompt, options)` render a compact index of
 active cards for turns where matching is weak. The hook calls the candidate
 variant so it reuses the scores it already computed.
 
 The hook enables it only when `retrieval.menu.enabled` is true and either no
 card passed admission or the top match is below
-`minScore + retrieval.menu.scoreMargin`. Each entry is rendered as
-`[field · operation phases] title (id)` followed by a description line; `any`
-means the card has no `applies_to` annotation yet. The model must fetch the rule
-with `ome experience show <id> --section rule` when a card applies. The menu has
-its own `maxChars` budget, and entries are omitted whole when they do not fit.
+`minScore + retrieval.menu.scoreMargin`. Candidates are filtered before
+rendering: a weak hit (admitted card or nonzero evidence score), a domain-token
+match on `category`, or an operation-phase match between the prompt intent and
+`applies_to`. Hard-gate rejects (negative triggers, blocked/required signals,
+intent exclusions) never enter. Each entry is rendered as
+`[field · operation phases] title (id)` followed by a description line;
+`未标注` means the card has no `applies_to` annotation yet. The model must fetch
+the rule with `ome experience show <id> --section rule` when a card applies. The
+menu has its own `maxChars` budget: a long description is truncated to fit; only
+a card whose header cannot fit is omitted.
 
 The menu is not a match: `matched`, `selectionStage`, `renderedCardIds`, and
 precision/abstention metrics remain unchanged. Hook telemetry records it in the

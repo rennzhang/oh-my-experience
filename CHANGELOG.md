@@ -17,6 +17,10 @@ contributors, or release safety.
   as a match; hook telemetry records a separate `menu` block.
 - A paraphrase recall suite (`tests/fixtures/eval/paraphrase.json`) records the
   current lexical floor and protects the negative cases.
+- The low-confidence menu now admits only relevant cards (weak hit, domain-token
+  match, or operation-phase match) and excludes hard-gate rejects. It no longer
+  dumps zero-signal cards or lets the character budget decide relevance; long
+  descriptions are truncated before a relevant card is dropped.
 
 ### Changed
 

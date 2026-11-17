@@ -79,9 +79,11 @@ data directory; any read or write failure delivers instead of suppressing.
 - **L0 matched**: BM25F over card fields plus the admission contract. This is
   the precise path and may abstain.
 - **L1 low-confidence index**: when nothing matches, or the top score is below
-  `minScore + scoreMargin`, the hook renders a compact index of active cards
-  (`id`, title, one-line summary) within `retrieval.menu.maxChars`. The model
-  decides whether a card applies and fetches the rule with `ome experience show`.
+  `minScore + scoreMargin`, the hook renders a compact index of relevant active
+  cards (`id`, title, one-line summary) within `retrieval.menu.maxChars`.
+  Relevance means a weak hit, a domain-token match, or an operation-phase match;
+  hard-gate rejects are excluded. The model decides whether a card applies and
+  fetches the rule with `ome experience show`.
   This channel is not admission: it does not change `matched`,
   `renderedCardIds`, precision, or abstention, and it has its own budget.
 - **L2 baseline**: scheduled standing rules, independent of matching.

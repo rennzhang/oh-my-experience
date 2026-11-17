@@ -84,7 +84,7 @@ export async function runHook({ dataDir = defaultDataDir(), input = null }: { da
     const menuOffered = menuConfig.enabled
       && shouldOfferRecallMenu(matches, config.retrieval.minScore, menuConfig.scoreMargin);
     const menu = menuOffered
-      ? buildRecallMenuFromCandidates(retrieval.diagnostics.candidates, {
+      ? buildRecallMenuFromCandidates(retrieval.diagnostics.candidates, prompt, {
           maxCards: menuConfig.maxCards,
           maxChars: menuConfig.maxChars,
         })

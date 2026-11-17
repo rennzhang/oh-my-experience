@@ -106,9 +106,17 @@ test("the low-confidence menu is opt-in and appears only when matching is weak",
     retrieval: { ...config.retrieval, menu: { ...config.retrieval.menu, enabled: true } },
   });
 
+  const unrelated = await runHook({
+    dataDir,
+    input: { prompt: "completely unrelated", session_id: "menu-unrelated" },
+  });
+  assert.doesNotMatch(unrelated.hookSpecificOutput?.additionalContext || "", /# OME 低置信召回目录/);
+  assert.equal(lastHookEvent(dataDir).menu.reason, "empty");
+  assert.equal(lastHookEvent(dataDir).menu.injected, false);
+
   const weak = await runHook({
     dataDir,
-    input: { prompt: "completely unrelated", session_id: "menu-weak" },
+    input: { prompt: "测试", session_id: "menu-weak" },
   });
   const weakContext = weak.hookSpecificOutput?.additionalContext || "";
   assert.match(weakContext, /# OME 低置信召回目录/);
@@ -128,4 +136,74 @@ test("the low-confidence menu is opt-in and appears only when matching is weak",
   assert.match(strongContext, /# OME 命中的经验卡/);
   assert.doesNotMatch(strongContext, /# OME Card Index/);
   assert.equal(lastHookEvent(dataDir).menu.injected, false);
+});
+
+test("the menu keeps phase and domain matches but excludes hard-gate rejects", async () => {
+  const dataDir = tmpDir("menu-relevance");
+  initializeDataDir({ dataDir });
+  removeStarterCards(dataDir);
+  writeCard(dataDir, card("phase-card", {
+    category: "Other",
+    appliesTo: ["edit"],
+    summary: "Only the edit phase applies here.",
+  }));
+  writeCard(dataDir, card("domain-card", {
+    category: "Git 操作",
+    summary: "Only git domain applies here.",
+  }));
+  writeCard(dataDir, card("blocked-card", {
+    category: "测试",
+    appliesTo: ["edit"],
+    negativeTriggers: ["测试"],
+  }));
+  const config = loadConfig(dataDir);
+  saveConfig(dataDir, {
+    ...config,
+    retrieval: { ...config.retrieval, menu: { ...config.retrieval.menu, enabled: true } },
+  });
+
+  const phase = await runHook({
+    dataDir,
+    input: { prompt: "帮我修改这段代码", session_id: "menu-phase" },
+  });
+  assert.match(phase.hookSpecificOutput?.additionalContext || "", /phase-card/);
+
+  const domain = await runHook({
+    dataDir,
+    input: { prompt: "git 分支怎么合", session_id: "menu-domain" },
+  });
+  assert.match(domain.hookSpecificOutput?.additionalContext || "", /domain-card/);
+
+  const blocked = await runHook({
+    dataDir,
+    input: { prompt: "测试", session_id: "menu-blocked" },
+  });
+  assert.doesNotMatch(blocked.hookSpecificOutput?.additionalContext || "", /blocked-card/);
+  assert.equal(lastHookEvent(dataDir).menu.reason, "empty");
+});
+
+test("the menu truncates a description instead of dropping a relevant card", async () => {
+  const dataDir = tmpDir("menu-truncate");
+  initializeDataDir({ dataDir });
+  removeStarterCards(dataDir);
+  writeCard(dataDir, card("truncate-card", {
+    summary: "A".repeat(200),
+  }));
+  const config = loadConfig(dataDir);
+  saveConfig(dataDir, {
+    ...config,
+    retrieval: {
+      ...config.retrieval,
+      menu: { ...config.retrieval.menu, enabled: true, maxCards: 16, maxChars: 120 },
+    },
+  });
+
+  const output = await runHook({
+    dataDir,
+    input: { prompt: "测试", session_id: "menu-truncate" },
+  });
+  const context = output.hookSpecificOutput?.additionalContext || "";
+  assert.match(context, /- \[测试 · 未标注\] Card truncate-card \(truncate-card\)/);
+  assert.match(context, /…/);
+  assert.equal(lastHookEvent(dataDir).menu.cardIds.includes("truncate-card"), true);
 });
