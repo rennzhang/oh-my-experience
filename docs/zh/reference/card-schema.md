@@ -219,7 +219,8 @@ Active 卡片保持卡面克制。日期、原始来源、`origin`、`source_ref
 - `scope.project_keys` 不能与 `scope.module_path` 组合，即使数组里只有一个值：doctor
   报错，运行时永不命中。单仓库加模块路径请用 `scope.project_key`，或去掉路径。
 - `workflow` 卡用于跨仓库、可能从任意控制仓库发起的流程；`workflow_projects` 只作
-  元数据，不能当 cwd 门禁。
+  元数据，不能当 cwd 门禁。因为 cwd 不能说明这张卡是什么，标题和摘要必须写明产品/流程名
+  以及源码、目标等角色；模型在目录里可能只看到这两个字段。
 - `global` 卡不能声明 `workflow_projects`；`workflow` 卡不能声明 `project_key`、
   `project_keys` 或 `module_path`，doctor 会报错。
 - `exclude_projects` 先于任何正向 scope 判断，被排除的项目不能被其它字段重新纳入。

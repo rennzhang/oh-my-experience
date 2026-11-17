@@ -576,6 +576,33 @@ Example:
 When the user starts a real /goal-style execution task, the agent should enter full-closure delivery mode: clarify the goal and completion standard, implement, verify, and report; do not use this card for docs examples, feature explanations, or business-goal discussion.
 ```
 
+### Narrow And Workflow Cards
+
+A narrow card must identify its product or workflow in the title and summary,
+not hide it in the rule. The model often sees only the title and one-line
+description in the menu; a generic title such as "clean rerun" gives it no way
+to reject the wrong card.
+
+- Title: `<product/tool/workflow>: <specific action>`, for example
+  `UIDiff clean rerun: package skill, then run in schoolroom`.
+- Summary: name the workflow, source/target roles, the failure mode, and the
+  correct action in one sentence.
+- `scope.level: workflow`: the launch cwd is not a gate, so the title, summary,
+  and triggers carry the whole recall identity. Record involved repositories in
+  `scope.workflow_projects` as metadata only; do not make the model or card
+  maintain a list of launch repositories.
+- Triggers stay narrow and attested. Do not add generic words just because the
+  card is workflow-scoped; that would make the missing project gate unsafe.
+
+Example:
+
+```text
+Title: UIDiff clean rerun: package skill, then run in schoolroom
+Summary: When the user asks for a UIDiff clean rerun, verify the control,
+source, and target worktrees, package the frozen UIDiff skill, sync it into
+the schoolroom worktree, then relaunch a Codex TUI run from a single prompt.md.
+```
+
 ### Common Boundaries
 
 - `/goal` / goal creation: only real agent execution starts are
