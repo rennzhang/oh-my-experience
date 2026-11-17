@@ -827,3 +827,61 @@ test("detectProjectContext keeps the main repo key and aliases for a named workt
   assert.ok(context.projectAliases.includes("main-repo"));
   assert.ok(context.projectAliases.includes("custom-feature"));
 });
+
+test("entry_projects recalls a target-scoped card from a control repository", () => {
+  const dataDir = tmpDir("scope-entry-project");
+  initializeDataDir({ dataDir });
+  removeStarterCards(dataDir);
+  writeCard(dataDir, baseCard("entry-target", {
+    applicability: {
+      level: "project-family",
+      projectKey: "schoolroom-monorepo",
+      projectKeys: [],
+      entryProjects: ["ren-core"],
+      modulePath: null,
+      excludeProjects: [],
+    },
+  }));
+
+  const control = context("github.com/rennzhang/ren-core");
+  const target = context("schoolroom-monorepo");
+  const other = context("github.com/example/other");
+  assert.equal(explainMatch(dataDir, "trigger-entry-target", { projectContext: control }).matches.length, 1);
+  assert.equal(explainMatch(dataDir, "trigger-entry-target", { projectContext: target }).matches.length, 1);
+  assert.equal(explainMatch(dataDir, "trigger-entry-target", { projectContext: other }).matches.length, 0);
+
+  const stored = getCard(dataDir, "entry-target");
+  assert.deepEqual(stored.applicability.entryProjects, ["ren-core"]);
+
+  writeCard(dataDir, baseCard("entry-target", {
+    applicability: {
+      level: "project-family",
+      projectKey: "schoolroom-monorepo",
+      projectKeys: [],
+      entryProjects: ["ren-core"],
+      modulePath: null,
+      excludeProjects: ["ren-core"],
+    },
+  }));
+  assert.equal(explainMatch(dataDir, "trigger-entry-target", { projectContext: control }).matches.length, 0);
+  assert.equal(explainMatch(dataDir, "trigger-entry-target", { projectContext: target }).matches.length, 1);
+});
+
+test("entry_projects is invalid on a global card", () => {
+  const dataDir = tmpDir("scope-entry-global");
+  initializeDataDir({ dataDir });
+  removeStarterCards(dataDir);
+  writeCard(dataDir, baseCard("global-entry", {
+    applicability: {
+      level: "global",
+      projectKey: null,
+      projectKeys: [],
+      entryProjects: ["ren-core"],
+      modulePath: null,
+      excludeProjects: [],
+    },
+  }));
+  const doctor = runDoctor(dataDir);
+  assert.equal(doctor.ok, false);
+  assert.match(doctor.errors.join("\n"), /declares a project scope on a global card: global-entry/);
+});

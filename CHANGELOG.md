@@ -26,6 +26,10 @@ contributors, or release safety.
   participate in project matching and exclusions; module paths normalize case
   and separators and accept an absolute-path suffix after project identity
   matches.
+- `scope.entry_projects` lets a card be recalled from a control repository while
+  its target project stays scoped elsewhere. Entry projects match current
+  project aliases only; target project keys, module paths, and exclusions keep
+  their existing meaning.
 
 ### Changed
 

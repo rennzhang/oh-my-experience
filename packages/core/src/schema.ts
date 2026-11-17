@@ -44,6 +44,7 @@ export const ApplicabilitySchema = z.object({
   level: ApplicabilityLevelSchema.default("global"),
   projectKey: z.string().nullable().default(null),
   projectKeys: z.array(z.string().min(1)).default([]),
+  entryProjects: z.array(z.string().min(1)).default([]),
   modulePath: z.string().nullable().default(null),
   excludeProjects: z.array(z.string().min(1)).default([]),
   confidence: ConfidenceSchema.default("medium"),

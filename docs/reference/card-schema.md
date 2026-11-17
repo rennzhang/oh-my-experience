@@ -132,6 +132,10 @@ appear in the lesson.
   a repository key. The runtime also accepts canonical aliases derived from Git
   provenance: the main worktree name, the current worktree directory name, the
   package name, and the repository basename.
+- `scope.entry_projects`: optional control-plane repositories where the card may
+  be recalled even though the lesson's target project is elsewhere. Entry
+  projects match exactly against the current project aliases and do not weaken
+  the target `project_key`/`project_keys` or `module_path` scope.
 - `scope.module_path`: optional path inside the project, such as `apps/web`.
   Matching normalizes separators and case. For a card that still carries an
   absolute path from an older worktree, a relative current path may match by
@@ -263,6 +267,9 @@ or `review`. They are used for matching and filtering.
 - `scope.project_keys` cannot be combined with `scope.module_path`, even with a
   single entry: `ome doctor` reports it and runtime never matches. Use
   `scope.project_key` for one repository plus a module path, or drop the path.
+- `scope.entry_projects` is for a control repository that launches work in a
+  different target repository. It does not change the target scope, and a
+  `global` card must not declare it.
 - `exclude_projects` is evaluated before any positive scope, so a card cannot
   re-include a project it excludes.
 

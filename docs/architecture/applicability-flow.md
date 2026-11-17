@@ -38,6 +38,12 @@ stays stable, while the worktree directory name, main checkout name, package
 name, and repository basename remain accepted aliases for project scope and
 exclusions.
 
+A session may run in a control repository while the actual work happens in a
+different target worktree. `scope.entry_projects` lists those control
+repositories. The target scope still comes from `project_key`/`project_keys`
+and `module_path`; entry matches widen where the card may be recalled without
+turning it into a global card.
+
 ## Levels
 
 - `global`: usable everywhere.

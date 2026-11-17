@@ -132,13 +132,14 @@ function checkCards(dataDir: string, errors: string[], warnings: string[]) {
 export function cardSemanticFindings(card: {
   id: string;
   status: string;
-  applicability: { level?: string; projectKey?: string | null; projectKeys?: string[]; modulePath?: string | null };
+  applicability: { level?: string; projectKey?: string | null; projectKeys?: string[]; entryProjects?: string[]; modulePath?: string | null };
   appliesTo: string[];
   baseline: boolean;
 }): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
   const projectKeys = card.applicability.projectKeys || [];
+  const entryProjects = card.applicability.entryProjects || [];
   if (card.applicability.projectKey && projectKeys.length) {
     errors.push(`card sets both scope.project_key and scope.project_keys: ${card.id}; keep one`);
   }
@@ -147,7 +148,7 @@ export function cardSemanticFindings(card: {
     errors.push(`card combines scope.project_keys with scope.module_path: ${card.id}; use scope.project_key for one repository or drop module_path, otherwise the card never applies`);
   }
   const level = card.applicability.level || "global";
-  if (level === "global" && (card.applicability.projectKey || projectKeys.length)) {
+  if (level === "global" && (card.applicability.projectKey || projectKeys.length || entryProjects.length)) {
     errors.push(`card declares a project scope on a global card: ${card.id}; set scope.level to project or drop the project key, otherwise the card never applies`);
   }
   const unknownPhases = unknownOperationPhases(card.appliesTo);
