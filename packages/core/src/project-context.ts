@@ -15,15 +15,24 @@ export function detectProjectContext(cwd: string | null | undefined = process.cw
   }
   const packageName = readPackageName(root);
   const remote = readGitRemote(root);
-  const projectKey = normalizeProjectKey(remote) || packageName || path.basename(root);
+  const worktreeRoots = remote ? [] : readGitWorktreeRoots(root);
+  const mainRoot = worktreeRoots[0] || null;
+  const projectKey = normalizeProjectKey(remote) || packageName || path.basename(mainRoot || root);
+  const projectAliases = uniqueAliases([
+    ...projectKeyAliases(projectKey),
+    packageName,
+    path.basename(root),
+    mainRoot ? path.basename(mainRoot) : null,
+  ]);
   const modulePath = path.relative(root, resolvedCwd) || ".";
   return ProjectContextSchema.parse({
     cwd: resolvedCwd,
     root,
     projectKey,
+    projectAliases,
     modulePath,
     packageName,
-    source: remote ? "git" : packageName ? "package" : "path",
+    source: (remote || worktreeRoots.length) ? "git" : packageName ? "package" : "path",
   });
 }
 
@@ -34,6 +43,16 @@ export function sanitizeProjectContext(context: ProjectContext): Record<string, 
     modulePathHash: context.modulePath ? hashText(context.modulePath) : null,
     source: context.source,
   };
+}
+
+export function projectKeyAliases(projectKey: string | null | undefined): string[] {
+  const normalized = normalizeProjectKey(projectKey);
+  if (!normalized) return [];
+  const parts = normalized.split("/").filter(Boolean);
+  if (parts.length >= 3) {
+    return uniqueAliases([normalized, parts.slice(1).join("/"), parts.at(-1)]);
+  }
+  return [normalized];
 }
 
 export function projectFamilyKey(projectKey: string | null | undefined): string | null {
@@ -79,7 +98,37 @@ function readGitRemote(root: string): string | null {
   }
 }
 
-function normalizeProjectKey(remote: string | null): string | null {
+function uniqueAliases(values: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const aliases: string[] = [];
+  for (const value of values) {
+    const alias = String(value || "").trim();
+    const key = alias.toLowerCase();
+    if (!alias || seen.has(key)) continue;
+    seen.add(key);
+    aliases.push(alias);
+  }
+  return aliases;
+}
+
+function readGitWorktreeRoots(root: string): string[] {
+  if (!fs.existsSync(path.join(root, ".git"))) return [];
+  try {
+    return execFileSync("git", ["-C", root, "worktree", "list", "--porcelain"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 1000,
+    })
+      .split("\n")
+      .filter((line) => line.startsWith("worktree "))
+      .map((line) => line.slice("worktree ".length).trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function normalizeProjectKey(remote: string | null | undefined): string | null {
   if (!remote) return null;
   const trimmed = remote.trim().replace(/\.git$/, "");
   const ssh = /^git@([^:]+):(.+)$/.exec(trimmed);

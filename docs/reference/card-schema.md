@@ -129,10 +129,15 @@ appear in the lesson.
 - `scope.level`: where the card may apply. Use `global`, `project`, or
   `project-family`.
 - `scope.project_key`: the project identity used for project matching, such as
-  a repository key.
+  a repository key. The runtime also accepts canonical aliases derived from Git
+  provenance: the main worktree name, the current worktree directory name, the
+  package name, and the repository basename.
 - `scope.module_path`: optional path inside the project, such as `apps/web`.
+  Matching normalizes separators and case. For a card that still carries an
+  absolute path from an older worktree, a relative current path may match by
+  suffix after the project identity already matched.
 - `scope.exclude_projects`: optional project identities that must not recall
-  this card. Matches the current project key, package name, or directory name.
+  this card. Matches any current project alias, package name, or directory name.
   A repo name such as `schoolroom` also matches a full `host/group/schoolroom`
   project key.
 - `engine_hints.positive`: registered internal recall hints for task shapes OME

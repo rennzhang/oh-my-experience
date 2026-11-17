@@ -12,6 +12,7 @@ import {
   buildCardSetFingerprint,
   buildRetrievalConfigFingerprint,
   cardPath,
+  detectProjectContext,
   evaluateRecallSuite,
   explainMatch,
   getCard,
@@ -763,4 +764,66 @@ test("isolated eval fixtures keep project_keys and contradictory scope semantics
   assert.equal(report.ok, true, JSON.stringify(report.cases));
   assert.equal(report.cases.find((item) => item.id === "array-hit").passed, true);
   assert.equal(report.cases.find((item) => item.id === "global-conflict-miss").passed, true);
+});
+
+test("project aliases match custom worktree names and absolute module paths", () => {
+  const dataDir = tmpDir("scope-worktree-alias");
+  initializeDataDir({ dataDir });
+  removeStarterCards(dataDir);
+  const context = {
+    cwd: null,
+    root: "/work/main-repo-feature",
+    projectKey: "github.com/example/main-repo",
+    projectAliases: ["main-repo", "main-repo-feature", "example/main-repo"],
+    modulePath: "packages/app",
+    packageName: null,
+    source: "git",
+  };
+
+  writeCard(dataDir, baseCard("canonical", {
+    applicability: {
+      level: "project",
+      projectKey: "main-repo",
+      modulePath: "packages/app",
+      excludeProjects: [],
+    },
+  }));
+  writeCard(dataDir, baseCard("worktree-name", {
+    applicability: {
+      level: "project",
+      projectKey: "main-repo-feature",
+      modulePath: "/work/main-repo-feature/packages/app",
+      excludeProjects: [],
+    },
+  }));
+  assert.equal(explainMatch(dataDir, "trigger-canonical", { projectContext: context }).matches.length, 1);
+  assert.equal(explainMatch(dataDir, "trigger-worktree-name", { projectContext: context }).matches.length, 1);
+
+  writeCard(dataDir, baseCard("excluded", {
+    applicability: {
+      level: "global",
+      projectKey: null,
+      modulePath: null,
+      excludeProjects: ["main-repo"],
+    },
+  }));
+  assert.equal(explainMatch(dataDir, "trigger-excluded", { projectContext: context }).matches.length, 0);
+});
+
+test("detectProjectContext keeps the main repo key and aliases for a named worktree", () => {
+  const base = tmpDir("project-worktree");
+  const main = path.join(base, "main-repo");
+  const worktree = path.join(base, "custom-feature");
+  fs.mkdirSync(main);
+  const git = (...args) => spawnSync("git", args, { encoding: "utf8" });
+  assert.equal(git("-C", main, "init", "-q").status, 0);
+  assert.equal(git("-C", main, "config", "user.email", "test@example.com").status, 0);
+  assert.equal(git("-C", main, "config", "user.name", "Test").status, 0);
+  assert.equal(git("-C", main, "commit", "-q", "--allow-empty", "-m", "init").status, 0);
+  assert.equal(git("-C", main, "worktree", "add", "-q", worktree, "-b", "feature").status, 0);
+
+  const context = detectProjectContext(worktree);
+  assert.equal(context.projectKey, "main-repo");
+  assert.ok(context.projectAliases.includes("main-repo"));
+  assert.ok(context.projectAliases.includes("custom-feature"));
 });

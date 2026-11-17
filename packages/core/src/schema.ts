@@ -34,6 +34,7 @@ export const ProjectContextSchema = z.object({
   cwd: z.string().nullable().default(null),
   root: z.string().nullable().default(null),
   projectKey: z.string().nullable().default(null),
+  projectAliases: z.array(z.string().min(1)).default([]),
   modulePath: z.string().nullable().default(null),
   packageName: z.string().nullable().default(null),
   source: z.enum(["git", "package", "path", "none"]).default("none"),

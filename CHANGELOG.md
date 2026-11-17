@@ -21,6 +21,11 @@ contributors, or release safety.
   match, or operation-phase match) and excludes hard-gate rejects. It no longer
   dumps zero-signal cards or lets the character budget decide relevance; long
   descriptions are truncated before a relevant card is dropped.
+- Project scope now resolves a stable Git provenance identity across named
+  worktrees. Main-worktree, current-worktree, package, and repository aliases
+  participate in project matching and exclusions; module paths normalize case
+  and separators and accept an absolute-path suffix after project identity
+  matches.
 
 ### Changed
 

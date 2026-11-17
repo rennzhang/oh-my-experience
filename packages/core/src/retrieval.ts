@@ -2,7 +2,7 @@ import path from "node:path";
 import { buildCardIndex, type CardIndexEntry } from "./cards.js";
 import type { ExperienceLibrary } from "./library-stack.js";
 import { buildQueryPlan, buildTaskEnvelope, normalize, tokenize } from "./matcher.js";
-import { projectFamilyKey } from "./project-context.js";
+import { projectFamilyKey, projectKeyAliases } from "./project-context.js";
 import { buildScoringCorpus, scoreDocument, type MatchReason, type ScoredCard } from "./retrieval-scoring.js";
 import {
   DEFAULT_ADDITIONAL_CONTEXT_MAX_CHARS,
@@ -778,11 +778,11 @@ function isApplicable(card: CardIndexEntry, context: ProjectContext | null): boo
   const projectKeys = effectiveProjectKeys(applicability);
   if (!projectKeys.length) return false;
   if (applicability.level === "project") {
-    return projectKeys.some((key) => context.projectKey === key)
+    return projectKeysMatch(projectKeys, context, false)
       && modulePathMatches(applicability.modulePath, context.modulePath);
   }
   if (applicability.level === "project-family") {
-    return projectKeys.some((key) => projectFamilyKey(context.projectKey) === projectFamilyKey(key))
+    return projectKeysMatch(projectKeys, context, true)
       && modulePathMatches(applicability.modulePath, context.modulePath);
   }
   return false;
@@ -791,13 +791,37 @@ function isApplicable(card: CardIndexEntry, context: ProjectContext | null): boo
 function excludedProjectMatches(excludeProjects: string[] | undefined, context: ProjectContext | null): boolean {
   const exclusions = uniqueNonEmpty(excludeProjects);
   if (!exclusions.length || !context) return false;
+  const aliases = contextProjectAliases(context);
   const identity = uniqueNonEmpty([
-    context.projectKey,
-    projectFamilyKey(context.projectKey),
-    context.packageName,
-    context.root ? path.basename(context.root) : "",
+    ...aliases,
+    ...aliases.map((value) => projectFamilyKey(value)),
   ]);
   return exclusions.some((pattern) => identity.some((value) => projectIdentityMatches(value, pattern)));
+}
+
+function contextProjectAliases(context: ProjectContext): string[] {
+  const raw = uniqueNonEmpty([
+    context.projectKey,
+    context.packageName,
+    context.root ? path.basename(context.root) : "",
+    ...(context.projectAliases || []),
+  ]);
+  return uniqueNonEmpty([
+    ...raw,
+    ...raw.flatMap((value) => projectKeyAliases(value)),
+  ]).map((value) => value.toLowerCase());
+}
+
+function projectKeysMatch(keys: string[], context: ProjectContext, byFamily: boolean): boolean {
+  const aliases = contextProjectAliases(context);
+  return keys.some((key) => {
+    const candidates = uniqueNonEmpty([key, ...projectKeyAliases(key)]).map((value) => value.toLowerCase());
+    return candidates.some((candidate) => {
+      if (!byFamily) return aliases.includes(candidate);
+      const family = projectFamilyKey(candidate)?.toLowerCase();
+      return Boolean(family) && aliases.some((alias) => projectFamilyKey(alias)?.toLowerCase() === family);
+    });
+  });
 }
 
 function projectIdentityMatches(value: string, pattern: string): boolean {
@@ -823,11 +847,15 @@ function filteredByApplicability(cards: CardIndexEntry[], context: ProjectContex
 }
 
 function modulePathMatches(expected: string | null | undefined, actual: string | null | undefined): boolean {
-  const target = normalizeModulePath(expected);
+  const target = normalizeModulePath(expected)?.toLowerCase();
   if (!target || target === ".") return true;
-  const current = normalizeModulePath(actual);
+  const current = normalizeModulePath(actual)?.toLowerCase();
   if (!current) return false;
-  return current === target || current.startsWith(`${target}/`);
+  if (current === target || current.startsWith(`${target}/`)) return true;
+  // Older cards may carry an absolute path from a named worktree. The project
+  // identity already matched, so a suffix check is safe and handles the
+  // worktree root that no longer exists at the current cwd.
+  return target.startsWith("/") && current.includes("/") && target.endsWith(`/${current}`);
 }
 
 function normalizeModulePath(value: string | null | undefined): string | null {

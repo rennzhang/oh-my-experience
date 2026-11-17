@@ -111,9 +111,11 @@ Hook 上下文不会注入完整规则，只注入轻量候选索引，并要求
 - `recall.triggers`：matcher 使用的紧凑触发锚点。
 - `recall.topics`：宽泛分类，例如 `git`、`frontend`、`runtime`。Topics 可以辅助召回，但不应该成为精确卡片命中的唯一理由。
 - `scope.level`：卡片适用级别，可选 `global`、`project`、`project-family`。
-- `scope.project_key`：项目匹配用的项目标识，例如仓库 key。
-- `scope.module_path`：项目内可选路径，例如 `apps/web`。
-- `scope.exclude_projects`：当前项目命中时不要召回。匹配项目 key、包名或目录名；
+- `scope.project_key`：项目匹配用的项目标识，例如仓库 key。运行时也接受由 Git
+  溯源推导出的别名：主 worktree 名、当前 worktree 目录名、包名和仓库 basename。
+- `scope.module_path`：项目内可选路径，例如 `apps/web`。匹配会统一分隔符和大小写；
+  卡里仍带旧 worktree 绝对路径时，在项目身份已匹配的前提下，当前相对路径可按后缀命中。
+- `scope.exclude_projects`：当前项目命中时不要召回。匹配当前项目的任一别名、包名或目录名；
   仓库名 `schoolroom` 也会匹配完整的 `host/group/schoolroom`。
 - `engine_hints.positive`：已注册的内部召回提示，只写 OME 能稳定识别的任务形态。
   这是 required-any group：列出多个 id 时，至少需要一个 positive signal。

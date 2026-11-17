@@ -27,9 +27,13 @@ session/source-scan/retrospective
 运行时会从当前工作目录推导项目上下文：
 
 - 可用时读取仓库根目录和 Git remote；
-- 没有 Git remote 时读取 package metadata；
+- 从 Git 信息推导规范仓库身份：命名 worktree 会使用主 worktree 根目录作为稳定 key，
+  同时把当前 worktree 目录名、主 checkout 名、包名和仓库 basename 保留为别名；
 - 记录相对项目根目录的 module path；
 - hook 日志只保存脱敏 hash，不保存原始本地路径。
+
+自定义 `git worktree` 名称不会变成项目 key。规范 key 保持稳定，worktree 目录名、
+主 checkout 名、包名和仓库 basename 仍可作为项目 scope 与排除的别名。
 
 ## 级别
 
