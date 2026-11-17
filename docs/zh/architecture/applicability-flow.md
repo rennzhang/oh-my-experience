@@ -35,9 +35,11 @@ session/source-scan/retrospective
 自定义 `git worktree` 名称不会变成项目 key。规范 key 保持稳定，worktree 目录名、
 主 checkout 名、包名和仓库 basename 仍可作为项目 scope 与排除的别名。
 
-会话可能运行在中心仓库，而实际工作在另一个目标 worktree。`scope.entry_projects`
-列出这些中心/控制仓库入口；目标范围仍由 `project_key`/`project_keys` 和
-`module_path` 决定，入口只扩大可召回位置，不会把卡片变成全局卡。
+会话可能运行在中心仓库，而实际工作在一个或多个其他 worktree。`scope.entry_projects`
+列出这些中心/控制仓库入口；工作范围仍由 `project_key`/`project_keys` 和
+`module_path` 决定，入口只扩大可召回位置，不会把卡片变成全局卡。源码→打包→运行这类
+三项目链路，可以把源码项目和目标项目放进 `project_keys`，把控制仓库放进
+`entry_projects`。
 
 ## 级别
 

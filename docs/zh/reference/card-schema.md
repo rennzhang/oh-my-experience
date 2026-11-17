@@ -113,9 +113,17 @@ Hook 上下文不会注入完整规则，只注入轻量候选索引，并要求
 - `scope.level`：卡片适用级别，可选 `global`、`project`、`project-family`。
 - `scope.project_key`：项目匹配用的项目标识，例如仓库 key。运行时也接受由 Git
   溯源推导出的别名：主 worktree 名、当前 worktree 目录名、包名和仓库 basename。
-- `scope.entry_projects`：可选的中心仓库/控制仓库入口；卡片的经验目标项目在别处时，
-  仍允许从这些入口召回。入口按当前项目别名精确匹配，不会放宽目标
-  `project_key`/`project_keys` 或 `module_path` 的约束。
+- `scope.entry_projects`：可选的中心仓库/控制仓库入口；卡片的实际工作在别的仓库时，
+  仍允许从这些入口召回。入口按当前项目别名精确匹配，不会放宽工作项目
+  `project_key`/`project_keys` 或 `module_path` 的约束。三项目链路可以把源码和运行目标
+  放进 `project_keys`，把发起任务的控制仓库放进 `entry_projects`：
+
+  ```yaml
+  scope:
+    level: project
+    project_keys: [source-repo, target-repo]
+    entry_projects: [control-repo]
+  ```
 - `scope.module_path`：项目内可选路径，例如 `apps/web`。匹配会统一分隔符和大小写；
   卡里仍带旧 worktree 绝对路径时，在项目身份已匹配的前提下，当前相对路径可按后缀命中。
 - `scope.exclude_projects`：当前项目命中时不要召回。匹配当前项目的任一别名、包名或目录名；

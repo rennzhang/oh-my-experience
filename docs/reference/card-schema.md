@@ -133,9 +133,18 @@ appear in the lesson.
   provenance: the main worktree name, the current worktree directory name, the
   package name, and the repository basename.
 - `scope.entry_projects`: optional control-plane repositories where the card may
-  be recalled even though the lesson's target project is elsewhere. Entry
-  projects match exactly against the current project aliases and do not weaken
-  the target `project_key`/`project_keys` or `module_path` scope.
+  be recalled even though the lesson's work happens in other repositories.
+  Entry projects match exactly against the current project aliases and do not
+  weaken the work-project `project_key`/`project_keys` or `module_path` scope.
+  A three-repo workflow can list the source and target repositories in
+  `project_keys` and the launching control repository in `entry_projects`:
+
+  ```yaml
+  scope:
+    level: project
+    project_keys: [source-repo, target-repo]
+    entry_projects: [control-repo]
+  ```
 - `scope.module_path`: optional path inside the project, such as `apps/web`.
   Matching normalizes separators and case. For a card that still carries an
   absolute path from an older worktree, a relative current path may match by
