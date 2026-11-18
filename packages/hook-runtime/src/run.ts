@@ -190,7 +190,7 @@ export async function runHook({ dataDir = defaultDataDir(), input = null }: { da
     } catch {
       // Hook must fail open if logging is unavailable.
     }
-    return successOutput(additionalContext);
+    return successOutput(additionalContext, normalized.provider, baseline.cardIds.length);
   } catch (error) {
     try {
       appendJsonl(layout(dataDir).hookLog, {
@@ -334,7 +334,7 @@ function sanitizeEnvelope(envelope: TaskEnvelope) {
   };
 }
 
-function successOutput(additionalContext: string) {
+function successOutput(additionalContext: string, provider?: string, baselineCardCount = 0) {
   if (!additionalContext) return {};
   return {
     hookSpecificOutput: {
@@ -343,6 +343,8 @@ function successOutput(additionalContext: string) {
     },
   };
 }
+    ...(baselineCardCount > 0 && provider === "omp" ? { omeBaselineCardCount: baselineCardCount } : {}),
+    ...(baselineCardCount > 0 && provider === "codex" ? { systemMessage: `OME · 已注入 ${baselineCardCount} 张基线卡` } : {}),
 
 function inferProvider(payload: HookPayload): string {
   if (payload.cursor_version || Array.isArray(payload.workspace_roots) || payload.hook_event_name === "beforeSubmitPrompt" || payload.hookEventName === "beforeSubmitPrompt") {

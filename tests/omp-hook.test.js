@@ -76,6 +76,16 @@ test("generated extension sends exact JSON stdin/argv and returns hidden recall 
   assert.equal(result.message.customType, "ome-recall"); assert.equal(result.message.display, false); assert.equal(result.message.content, "Relevant 中文 experience");
   assert.equal(result.systemPrompt, undefined); assert.equal(result.prompt, undefined); assert.deepEqual(event, { prompt: "my task 中文", systemPrompt: ["original"] });
 });
+test("T3 ACP baseline delivery leaves a strict output request intact", async t => {
+  const f = fixture(t);
+  const saved = process.env;
+  process.env = { ...saved, T3CODE_THREAD_ID: "thread", T3_ACP_MCP_ENDPOINT: "unused" };
+  t.after(() => { process.env = saved; });
+  executable(f.bin, `console.log(JSON.stringify({omeBaselineCardCount:2,hookSpecificOutput:{additionalContext:'Baseline rules'}}));`);
+  const run = await handler(f);
+  const result = await run({ prompt: '只输出 JSON', systemPrompt: ['original'] }, { ...ctx(f.root, 'session-1'), mode: 'acp' });
+  assert.deepEqual(result, { message: { customType: 'ome-recall', content: 'Baseline rules', display: false } });
+});
 test("empty matches inject nothing and concurrent invocations cannot leak contexts between sessions", async t => {
   const f = fixture(t);
   executable(f.bin, `let raw='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>raw+=x);process.stdin.on('end',()=>{const p=JSON.parse(raw);setTimeout(()=>console.log(JSON.stringify(p.prompt==='empty'?{}:{hookSpecificOutput:{additionalContext:p.session_id+':'+p.prompt+':'+p.cwd}})),p.prompt==='slow'?60:10);});`);

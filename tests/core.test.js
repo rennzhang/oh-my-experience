@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   addDecision,
+  archiveCard,
   applyRetrospective,
   auditStorage,
   candidateFromLesson,
@@ -320,6 +321,16 @@ test("init resetConfig overwrites runtime config without deleting the experience
   const freshResetDir = tmpDir("fresh-reset-config");
   initializeDataDir({ dataDir: freshResetDir, resetConfig: true });
   assert.equal(listCards(freshResetDir).length, 0);
+});
+
+test("reinitializing leaves an archived starter archived", (t) => {
+  const dataDir = tmpDir("archived-starter");
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  initializeDataDir({ dataDir });
+  const id = "starter-code-kiss-root-cause";
+  archiveCard(dataDir, id, "replaced by local guidance");
+  initializeDataDir({ dataDir });
+  assert.deepEqual(listCards(dataDir).filter(card => card.id === id).map(card => card.status), ["archived"]);
 });
 
 test("init repairs a stale self config dataDir pointer", () => {

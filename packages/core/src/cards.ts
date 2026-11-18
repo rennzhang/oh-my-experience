@@ -367,10 +367,9 @@ export function ensureStarterCards(dataDir: string): ExperienceCard[] {
   const marker = path.join(layout(dataDir).indexes, "starter.json");
   const state = readJson<{ removedAt?: string } | null>(marker, null);
   if (state?.removedAt) return [];
-  const existing = new Set(listCards(dataDir, "active").map((card) => card.id));
   const created: ExperienceCard[] = [];
   for (const starter of starterCardDefinitions()) {
-    if (existing.has(starter.id)) continue;
+    if (findCardPath(dataDir, starter.id)) continue;
     created.push(writeCard(dataDir, starter));
   }
   if (created.length) rebuildCardIndex(dataDir);

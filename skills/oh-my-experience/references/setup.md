@@ -114,9 +114,10 @@ ome doctor
 OMP loads `extensions/ome-recall.ts` and `skills/oh-my-experience` from its
 agent directory, normally `~/.omp/agent`. The extension listens to
 `before_agent_start`, calls the existing `ome hook run` runtime, and delivers
-its `additionalContext` as an OMP context message (`display: false`) for that
-turn. It does not rewrite the user prompt or
-system prompt, and it does not implement a separate matcher.
+its `additionalContext` as a hidden OMP context message for that turn. When
+baseline cards are included, the terminal UI displays their count. ACP clients
+such as T3 Code get hidden recall context. To check delivery in ACP, inspect the
+hook event's `baseline.deliveredCardIds` in the library's `events.jsonl`.
 
 Use `--omp-home <agent-directory>` to select an explicit installation target.
 Otherwise, OME follows OMP's environment-based directory selection. The config

@@ -10,6 +10,18 @@ Oh My Experience (OME) turns real AI coding sessions into approved, prompt-time 
 
 Use the `ome` / `oh-my-experience` CLI as the source of truth. Do not reimplement storage, matching, hook writes, retrospective lifecycle, or card mutation in the skill.
 
+When handing a task to another model or session through any route, read the
+local cross-session handoff card before sending, if your library has one. Use
+the recalled card ID or look for “跨会话派发任务时带上适用的 OME 经验” in
+`ome experience list --status active --compact --json`, then run
+`ome experience show <id> --section rule`.
+
+Write the handoff in the user's language. Keep their wording and requirements
+where they already make sense. Add only context the recipient needs, such as a
+file path or one applicable card's read command, in the same paragraph. Let the
+recipient choose implementation details the user left open. For an independent
+review, give the task, evidence, and constraints without the parent's findings.
+
 ## Pick The Workflow
 
 Read only the reference needed for the user request:

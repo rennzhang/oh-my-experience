@@ -10,6 +10,11 @@ contributors, or release safety.
 
 ### Added
 
+- OMP's terminal UI and the Codex hook show the count of baseline cards
+  delivered on the current turn. OMP clients over ACP receive the rules as
+  hidden context and can inspect delivery in the hook log.
+- The OME skill explains how to transfer a task to another model or session
+  while preserving the user's wording and scope.
 - Low-confidence recall menu: when `retrieval.menu.enabled` is true and a turn
   has no match (or only a weak one), the hook also injects a compact index of
   active cards (`id`, title, field, operation phases, description). The model
@@ -37,6 +42,11 @@ contributors, or release safety.
   on each prompt. Stale indexes fall back to Markdown, and malformed active
   cards are skipped with a library warning instead of disabling recall for the
   whole library. Card writes still refresh the index.
+
+### Fixed
+
+- Reinitializing a library preserves archived starter cards without reseeding
+  active copies.
 
 ## 0.6.0 — 2026-11-17
 

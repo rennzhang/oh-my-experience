@@ -242,14 +242,17 @@ test("baseline cards leave the matching set and deliver on turn 1, 6, 11", async
   assert.equal(explained.matches.length, 0);
   assert.deepEqual(explained.diagnostics.baselineExcludedCardIds, ["baseline-rule"]);
 
+  const receipts = [];
   const delivered = [];
   for (let turn = 1; turn <= 11; turn += 1) {
     const output = await runHook({
       dataDir,
-      input: { prompt: "unrelated question", session_id: "cadence-session", turn_id: `t${turn}` },
+      input: { provider: "omp", prompt: "unrelated question", session_id: "cadence-session", turn_id: `t${turn}` },
     });
+    if (output.omeBaselineCardCount !== undefined) receipts.push([turn, output.omeBaselineCardCount]);
     if (output.hookSpecificOutput?.additionalContext) delivered.push(turn);
   }
+  assert.deepEqual(receipts, [[1, 1], [6, 1], [11, 1]]);
   assert.deepEqual(delivered, [1, 6, 11]);
 
   const event = lastHookEvent(dataDir);

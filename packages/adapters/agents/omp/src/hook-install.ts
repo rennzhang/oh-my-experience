@@ -167,7 +167,9 @@ function recall(payload) {
         const hook = result.hookSpecificOutput;
         if (hook !== undefined && (!hook || typeof hook !== "object" || Array.isArray(hook) || typeof hook.additionalContext !== "string")) throw new Error("context");
         const context = hook?.additionalContext;
-        settled = true; clearTimeout(timer); resolve(context?.trim() ? context : undefined);
+        const count = result.omeBaselineCardCount;
+        settled = true; clearTimeout(timer);
+        resolve({ context: context?.trim() ? context : undefined, count: Number.isSafeInteger(count) && count > 0 ? count : 0 });
       } catch { fail("returned invalid JSON context"); }
     });
     child.stdin.end(JSON.stringify(payload));
@@ -176,8 +178,11 @@ function recall(payload) {
 
 export default function omeRecall(pi) {
   pi.on("before_agent_start", async (event, ctx) => {
-    const context = await recall({ provider: "omp", prompt: event.prompt, cwd: ctx.cwd, session_id: ctx.sessionManager.getSessionId() });
+    const { context, count } = await recall({ provider: "omp", prompt: event.prompt, cwd: ctx.cwd, session_id: ctx.sessionManager.getSessionId() });
     if (context === undefined) return;
+    if (count > 0 && ctx.mode === "tui" && ctx.hasUI) {
+      ctx.ui.notify(\`OME · 已注入 \${count} 张基线卡\`, "info");
+    }
     return { message: { customType: "ome-recall", content: context, display: false } };
   });
 }
