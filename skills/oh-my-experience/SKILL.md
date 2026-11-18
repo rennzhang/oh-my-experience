@@ -22,6 +22,14 @@ file path or one applicable card's read command, in the same paragraph. Let the
 recipient choose implementation details the user left open. For an independent
 review, give the task, evidence, and constraints without the parent's findings.
 
+Before dispatching, if a card changed the handoff, briefly tell the user what
+OME reminded you to consider. In the final user-facing handoff summary, report
+how many OME cards you applied and link only those cards. Credit a recipient's
+confirmed adoption separately if it matters to the result. Count cards by
+their effect on the work. Receipt, recall, and reading alone do not count.
+Omit the disclosure when no card was applied or when the user requires an exact
+output format such as JSON-only.
+
 ## Pick The Workflow
 
 Read only the reference needed for the user request:

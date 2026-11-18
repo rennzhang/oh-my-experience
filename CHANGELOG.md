@@ -33,8 +33,8 @@ contributors, or release safety.
 - OMP's terminal UI and the Codex hook show the count of baseline cards
   delivered on the current turn. OMP clients over ACP receive the rules as
   hidden context and can inspect delivery in the hook log.
-- The OME skill explains how to transfer a task to another model or session
-  while preserving the user's wording and scope.
+- The OME skill explains how to preserve the user's wording and scope when
+  transferring a task and how to report actual card use in the handoff summary.
 - Low-confidence recall menu: when `retrieval.menu.enabled` is true and a turn
   has no match (or only a weak one), the hook also injects a compact index of
   active cards (`id`, title, field, operation phases, description). The model
