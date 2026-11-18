@@ -33,9 +33,8 @@ import {
   listRetrospectiveRuns,
   listStarterCards,
   loadConfig,
-  matchCardEntries,
   migrateLegacyCards,
-  explainMatchFromCards,
+  explainMatchedCards,
   projectLibraryPath,
   previewConfigValue,
   previewApplyRetrospective,
@@ -68,6 +67,8 @@ import { defaultConfigHome } from "../../core/src/storage.js";
 import { scanCodexSessions } from "../../adapters/sources/codex-sessions/src/importer.js";
 import { checkSpool, scanSpoolSessions } from "../../adapters/sources/spool/src/spool.js";
 import { runHook } from "../../hook-runtime/src/run.js";
+import { semanticCommand } from "./semantic.js";
+import { recallCardEntriesDetailed } from "../../core/src/semantic-embedding.js";
 
 type CliFlags = Record<string, any>;
 type ParsedArgs = { flags: CliFlags; positionals: string[] };
@@ -88,6 +89,7 @@ const KNOWN_COMMANDS = [
   "match",
   "project",
   "reflect",
+  "semantic",
   "source",
   "stats",
   "uninstall",
@@ -105,6 +107,7 @@ export async function runCli(argv: string[]) {
   if (command === "init") return initCommand(dataDir, args);
   if (command === "doctor") return doctorCommand(dataDir, args);
   if (command === "config") return configCommand(dataDir, subcommand, args);
+  if (command === "semantic") return semanticCommand(dataDir, subcommand, args);
   if (command === "reflect") return reflectCommand(scopedExperienceDataDir(dataDir, args), subcommand, args);
   if (command === "source") return sourceCommand(dataDir, subcommand, args);
   if (command === "experience") return experienceCommand(dataDir, subcommand, args);
@@ -1404,7 +1407,7 @@ function cardSection(card: ReturnType<typeof getCard>, section: unknown): string
   throw new Error("unknown card section: use summary|rule|triggers|negative-triggers|applies-to");
 }
 
-function matchCommand(dataDir: string, args: ParsedArgs) {
+async function matchCommand(dataDir: string, args: ParsedArgs) {
   const query = args.flags.query || args.positionals.slice(1).join(" ");
   if (!query) throw new Error("usage: ome match <query>");
   const config = loadConfig(dataDir);
@@ -1416,15 +1419,24 @@ function matchCommand(dataDir: string, args: ParsedArgs) {
     threshold: args.flags.threshold === undefined ? config.retrieval.minScore : Number(args.flags.threshold),
     projectContext: stack.projectContext,
   };
-  if (args.flags.explain) {
-    return print({ query, ...explainMatchFromCards(cards, query, options, { libraries: stack.libraries, warnings: stack.warnings }) }, args);
-  }
-  const matches = matchCardEntries(cards, query, {
-    limit: options.limit,
-    threshold: options.threshold,
-    projectContext: stack.projectContext,
+  const retrieval = await recallCardEntriesDetailed(cards, query, {
+    dataDir,
+    config: config.retrieval.semantic,
+    timeoutMs: config.retrieval.hookTimeoutMs,
+    matchOptions: options,
   });
-  return print({ ok: true, query, warnings: stack.warnings, libraries: stack.libraries, matches, additionalContext: renderAdditionalContext(matches) }, args);
+  const semantic = retrieval.diagnostics.semantic;
+  const warnings = [...stack.warnings];
+  if (semantic?.status === "unavailable") warnings.push(`Semantic recall unavailable: ${semantic.reason}`);
+  if (args.flags.explain) {
+    return print({ query, ...explainMatchedCards(query, retrieval, options, { libraries: stack.libraries, warnings }, cards) }, args);
+  }
+  const matches = retrieval.matches;
+  return print({
+    ok: true, query, warnings, libraries: stack.libraries, matches,
+    ...(semantic ? { semantic } : {}),
+    additionalContext: renderAdditionalContext(matches),
+  }, args);
 }
 
 function projectCommand(dataDir: string, subcommand: string | undefined, args: ParsedArgs) {
@@ -1464,7 +1476,7 @@ async function evalCommand(dataDir: string, subcommand: string | undefined, args
     }
     const suite = args.flags.suite || args.flags.file || args.positionals[2];
     if (!suite) throw new Error("usage: ome eval recall --suite <file>");
-    const report = evaluateRecallSuite(dataDir, path.resolve(suite), {
+    const report = await evaluateRecallSuite(dataDir, path.resolve(suite), {
       limit: Number(args.flags.limit || DEFAULT_RETRIEVAL_LIMIT),
       threshold: Number(args.flags.threshold || DEFAULT_RETRIEVAL_THRESHOLD),
       persist: Boolean(args.flags.persist),
@@ -2164,6 +2176,7 @@ Core commands:
   ome uninstall [--provider codex|claude|cursor|omp|all] [--delete-library --yes]
   ome version | ome -v
   ome config get|preview|set
+  ome semantic install|status|index [--cwd <path>] [--json]
   ome source status|user-index build|user-index search|user-index show|user-index markers|scan codex|scan spool|clean|connect spool
   ome reflect start [--focus <text>]
   ome reflect list|show|add|candidates|decide|apply|resume|verify-evidence
@@ -2175,6 +2188,7 @@ Core commands:
 
 Output:
   Human-readable by default. Use --json for scripts, hooks, and tests.
+  Semantic install only downloads model assets; enable separately with ome config set retrieval.semantic.enabled true.
   --reset-config only overwrites runtime config. It does not delete experiences, source indexes, or draft approval runs.
   If init does not show a wizard, run ome version first, then ome init --interactive.
 

@@ -75,7 +75,9 @@ Experience fixture file：
 ome eval recall --suite <suite.json>
 ```
 
-Recall suite 是确定性的，不调用 AI model。
+Recall suite 使用确定性的召回流程。启用 `retrieval.semantic.enabled` 时，它从配置的
+位置读取本地模型，默认将派生向量写入临时 fixture 库。模型缺失或推理超时会记录在
+各题的 `semantic` 状态中。
 
 默认行为是隔离的。Fixture experiences 会写入临时 dataDir，不会进入用户真实经验库，
 也不会影响真实 hook 行为。

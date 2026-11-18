@@ -280,6 +280,26 @@ Use `match` before and after retrospectives:
 - In a project directory, recall reads the global `dataDir` and optional project library.
 - When a project card matches, the rendered full-card command in additional context includes `--scope project`.
 
+## Optional Local Semantic Recall
+
+```bash
+ome semantic install
+ome semantic status --json
+ome semantic index --cwd <project-root> --json
+ome config set retrieval.semantic.enabled true
+ome config set retrieval.semantic.enabled false
+```
+
+Semantic recall defaults to disabled. Installation explicitly downloads and
+verifies the pinned local model; status, indexing, matching and hooks do not
+download missing assets. Indexing can run while disabled and never changes
+cards. Enable only when authorized; use an isolated data directory for trials.
+The semantic channel supplements lexical abstention with at most one distinct,
+applicable card. Reliable lexical matches skip inference. Needed inference
+reuses a local worker across CLI processes; it exits after 30 seconds idle.
+Model failures and deadlines remain visible in diagnostics. Expired queued
+requests do not terminate another caller's active inference.
+
 ## Evaluation
 
 ```bash
@@ -292,7 +312,7 @@ ome eval recall --compare before.json after.json
 
 Rules:
 
-- `ome eval recall` is deterministic and does not call an AI model.
+- `ome eval recall` is deterministic and never calls a remote generation model. When semantic recall is enabled, it exercises the installed local embedding model and reports semantic availability for each case.
 - It uses a temporary fixture library by default and does not write the real library.
 - Use `--use-current-library` only when the user explicitly wants to evaluate the current active library.
 - Hook runtime validation should use real `ome hook run` or project tests; do not expose a separate `eval hook` command.

@@ -1,18 +1,23 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { initializeDataDir } from "./config.js";
-import { listCards, rebuildCardIndex, removeStarterCards, writeCard } from "./cards.js";
-import { matchCards, renderAdditionalContext } from "./retrieval.js";
+import { initializeDataDir, loadConfig } from "./config.js";
+import { buildCardIndex, listCards, rebuildCardIndex, removeStarterCards, writeCard, type CardIndexEntry } from "./cards.js";
+import { renderAdditionalContext } from "./retrieval.js";
 import { detectProjectContext } from "./project-context.js";
 import {
   DEFAULT_RETRIEVAL_LIMIT,
   DEFAULT_RETRIEVAL_THRESHOLD,
+  HYBRID_RETRIEVAL_ENGINE_VERSION,
+  HYBRID_RETRIEVAL_SCORER_VERSION,
   RETRIEVAL_ENGINE_VERSION,
   RETRIEVAL_SCORER_VERSION,
 } from "./retrieval-contract.js";
 import { buildCardSetFingerprint, buildTelemetryFingerprint } from "./stats.js";
 import { appendJsonl, layout, nowIso } from "./storage.js";
+import { recallCardEntriesDetailed } from "./semantic-embedding.js";
+import { semanticModelDirectory } from "./semantic-model.js";
+import type { SemanticOptions, SemanticRecall } from "./semantic-types.js";
 
 type EvalOptions = {
   limit?: number;
@@ -23,24 +28,72 @@ type EvalOptions = {
 };
 
 type EvalCase = Record<string, any>;
-type EvaluatedCase = ReturnType<typeof evaluateCase>;
-type MetricKey = keyof ReturnType<typeof evaluateCase>["metrics"];
+export interface RecallCaseMetrics {
+  precisionAtK: number;
+  recallAtK: number;
+  reciprocalRank: number;
+  ndcgAtK: number;
+  contextSizeChars: number;
+  durationMs: number;
+  returnedCount: number;
+  extraCount: number;
+}
 
-export function evaluateRecallSuite(dataDir: string, suiteFile: string, options: EvalOptions = {}) {
+export interface EvaluatedCase {
+  id: string;
+  difficulty: string;
+  tags: string[];
+  prompt: string;
+  expectedCards: string[];
+  unexpectedCards: string[];
+  returnedCards: string[];
+  missingCards: string[];
+  falsePositives: string[];
+  extraCards: string[];
+  allowedExtraCards: string[];
+  allowedExtras: string[];
+  disallowedExtraCards: string[];
+  expectNoMatches: boolean;
+  threshold: number | null;
+  cwd: string | null;
+  passed: boolean;
+  semantic?: Pick<SemanticRecall, "status" | "reason">;
+  metrics: RecallCaseMetrics;
+}
+
+type MetricKey = keyof RecallCaseMetrics;
+
+export async function evaluateRecallSuite(dataDir: string, suiteFile: string, options: EvalOptions = {}) {
   const { limit = DEFAULT_RETRIEVAL_LIMIT, threshold = DEFAULT_RETRIEVAL_THRESHOLD, persist = false } = options;
   const suite = loadSuite(suiteFile);
   const fixture = prepareFixtureDataDir(dataDir, suiteFile, suite, options);
-  const cases: EvaluatedCase[] = suite.cases.map((item: EvalCase) => evaluateCase(fixture.dataDir, item, { limit, threshold }));
+  const config = loadConfig(dataDir);
+  const semantic = config.retrieval.semantic;
+  const semanticOptions = fixture.isolated && semantic.enabled
+    ? { ...semantic, modelDir: semanticModelDirectory(dataDir, semantic.modelDir) }
+    : semantic;
+  const cards = buildCardIndex(fixture.dataDir).experiences;
+  const cases: EvaluatedCase[] = [];
+  for (const item of suite.cases as EvalCase[]) {
+    cases.push(await evaluateCase(cards, item, {
+      limit, threshold, semanticDataDir: fixture.dataDir,
+      semanticOptions,
+      timeoutMs: config.retrieval.hookTimeoutMs,
+    }));
+  }
   const suiteName = suite.name || path.basename(suiteFile);
   const report = {
     ok: cases.every((item: EvaluatedCase) => item.passed),
     suite: suiteName,
     generatedAt: nowIso(),
-    engineVersion: RETRIEVAL_ENGINE_VERSION,
-    scorerVersion: RETRIEVAL_SCORER_VERSION,
+    engineVersion: cases.some(item => item.semantic?.status === "ready") ? HYBRID_RETRIEVAL_ENGINE_VERSION : RETRIEVAL_ENGINE_VERSION,
+    scorerVersion: cases.some(item => item.semantic?.status === "ready") ? HYBRID_RETRIEVAL_SCORER_VERSION : RETRIEVAL_SCORER_VERSION,
     suiteFingerprint: buildSuiteFingerprint(suiteName, cases),
     cardSetFingerprint: buildCardSetFingerprint(listCards(fixture.dataDir, "active")),
-    evalConfigFingerprint: buildTelemetryFingerprint({ limit, threshold, isolated: fixture.isolated }),
+    evalConfigFingerprint: buildTelemetryFingerprint({
+      limit, threshold, isolated: fixture.isolated,
+      ...(config.retrieval.semantic.enabled ? { semantic: config.retrieval.semantic } : {}),
+    }),
     isolated: fixture.isolated,
     fixtureDataDir: fixture.isolated ? fixture.dataDir : null,
     cardFixtureCount: fixture.cardCount,
@@ -279,10 +332,21 @@ function loadCardFixtures(suiteFile: string, suite: Record<string, any>, experie
   return Array.isArray(raw) ? raw : raw.experiences || [];
 }
 
-function evaluateCase(dataDir: string, item: EvalCase, { limit, threshold }: { limit: number; threshold: number }) {
+async function evaluateCase(cards: CardIndexEntry[], item: EvalCase, options: {
+  limit: number; threshold: number; semanticDataDir: string;
+  semanticOptions: SemanticOptions; timeoutMs: number;
+}): Promise<EvaluatedCase> {
+  const { limit, threshold } = options;
   const started = Date.now();
   const projectContext = item.cwd ? detectProjectContext(item.cwd) : null;
-  const matches = matchCards(dataDir, item.prompt, { limit, threshold: item.threshold ?? threshold, projectContext });
+  const retrieval = await recallCardEntriesDetailed(cards, item.prompt, {
+    dataDir: options.semanticDataDir,
+    config: options.semanticOptions,
+    timeoutMs: options.timeoutMs,
+    matchOptions: { limit, threshold: item.threshold ?? threshold, projectContext },
+  });
+  const matches = retrieval.matches;
+  const semantic = retrieval.diagnostics.semantic;
   const returned = matches.map((match) => match.card.id);
   const contextSizeChars = renderAdditionalContext(matches).length;
   const expected: string[] = item.expectedCards || [];
@@ -322,6 +386,7 @@ function evaluateCase(dataDir: string, item: EvalCase, { limit, threshold }: { l
     threshold: item.threshold ?? null,
     cwd: item.cwd ?? null,
     passed,
+    ...(semantic ? { semantic } : {}),
     metrics: {
       precisionAtK: round(precisionAtK),
       recallAtK: round(recallAtK),

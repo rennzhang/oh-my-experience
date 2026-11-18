@@ -57,7 +57,7 @@ export const INTENT_DEFINITIONS: readonly IntentDefinition[] = Object.freeze([
   },
   {
     mode: "discuss",
-    patterns: [/\bdiscuss\b|怎么看|评判一下|好处坏处|是否可以|要不要|我想了解|讨论|方案|策略|判断一下/],
+    patterns: [/\bdiscuss\b|怎么看|评判一下|好处坏处|是否可以|要不要|我想了解|讨论|方案|策略|判断一下/i],
   },
   {
     mode: "review",

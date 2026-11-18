@@ -596,7 +596,7 @@ test("categories can be created and assigned through retrospective decisions", (
   assert.ok(listCategories(dataDir).some((category) => category.name === "自定义验收"));
 });
 
-test("recall eval measures multilingual long prompts without AI calls", () => {
+test("recall eval measures multilingual long prompts without AI calls", async () => {
   const dataDir = tmpDir("eval");
   initializeDataDir({ dataDir });
   const runId = "run-eval";
@@ -635,12 +635,12 @@ test("recall eval measures multilingual long prompts without AI calls", () => {
       expectedCards: [git.id],
     }],
   }), "utf8");
-  const report = evaluateRecallSuite(dataDir, suite, { limit: 4, useCurrentLibrary: true });
+  const report = await evaluateRecallSuite(dataDir, suite, { limit: 4, useCurrentLibrary: true });
   assert.equal(report.ok, true);
   assert.equal(report.metrics.recallAtK, 1);
 });
 
-test("recall eval keeps precision when the library has many noisy cards", () => {
+test("recall eval keeps precision when the library has many noisy cards", async () => {
   const dataDir = tmpDir("eval-scale-noise");
   initializeDataDir({ dataDir });
   removeStarterCards(dataDir);
@@ -706,13 +706,13 @@ test("recall eval keeps precision when the library has many noisy cards", () => 
     }],
   }), "utf8");
 
-  const report = evaluateRecallSuite(dataDir, suite, { limit: 4, threshold: 40, useCurrentLibrary: true });
+  const report = await evaluateRecallSuite(dataDir, suite, { limit: 4, threshold: 40, useCurrentLibrary: true });
   assert.equal(report.ok, true);
   assert.equal(report.metrics.precisionAtK, 1);
   assert.equal(report.metrics.overRecallRate, 0);
 });
 
-test("recall eval uses isolated fixture libraries by default", () => {
+test("recall eval uses isolated fixture libraries by default", async () => {
   const dataDir = tmpDir("eval-isolated");
   initializeDataDir({ dataDir });
   const suite = path.join(dataDir, "isolated-suite.json");
@@ -745,7 +745,7 @@ test("recall eval uses isolated fixture libraries by default", () => {
     }],
   }), "utf8");
   const beforeCards = readCardIndex(dataDir).experiences.length;
-  const report = evaluateRecallSuite(dataDir, suite, { limit: 4 });
+  const report = await evaluateRecallSuite(dataDir, suite, { limit: 4 });
   assert.equal(report.ok, true);
   assert.equal(report.isolated, true);
   assert.equal(report.cardFixtureCount, 1);

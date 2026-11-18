@@ -120,6 +120,14 @@ export function buildRetrievalConfigFingerprint(retrieval: Record<string, any>):
         scoreMargin: retrieval.menu.scoreMargin,
       },
     } : {}),
+    ...(retrieval.semantic?.enabled ? {
+      semantic: {
+        enabled: true,
+        modelDir: retrieval.semantic.modelDir,
+        minSimilarity: retrieval.semantic.minSimilarity,
+        negativeMargin: retrieval.semantic.negativeMargin,
+      },
+    } : {}),
   });
 }
 

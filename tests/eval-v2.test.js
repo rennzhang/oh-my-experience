@@ -67,7 +67,7 @@ function comparisonCase(id, passed, overrides = {}) {
   };
 }
 
-test("ranking metrics exclude judged no-hit cases and score a positive miss as zero", () => {
+test("ranking metrics exclude judged no-hit cases and score a positive miss as zero", async () => {
   const dataDir = tmpDir("ranking");
   initializeDataDir({ dataDir });
   const suite = writeSuite(dataDir, "ranking.json", {
@@ -95,7 +95,7 @@ test("ranking metrics exclude judged no-hit cases and score a positive miss as z
     }],
   });
 
-  const report = evaluateRecallSuite(dataDir, suite, { limit: 2, threshold: 40 });
+  const report = await evaluateRecallSuite(dataDir, suite, { limit: 2, threshold: 40 });
   const miss = report.cases.find((item) => item.id === "positive-miss");
   const noHit = report.cases.find((item) => item.id === "judged-no-hit");
 
@@ -105,7 +105,7 @@ test("ranking metrics exclude judged no-hit cases and score a positive miss as z
   assert.equal(report.metrics.ndcgAtK, 0.5);
 });
 
-test("unjudged extra cards fail by default and allowedExtraCards is explicit", () => {
+test("unjudged extra cards fail by default and allowedExtraCards is explicit", async () => {
   const dataDir = tmpDir("extras");
   initializeDataDir({ dataDir });
   const experiences = [
@@ -139,7 +139,7 @@ test("unjudged extra cards fail by default and allowedExtraCards is explicit", (
     }],
   });
 
-  const report = evaluateRecallSuite(dataDir, suite, { limit: 4, threshold: 4 });
+  const report = await evaluateRecallSuite(dataDir, suite, { limit: 4, threshold: 4 });
   const strict = report.cases.find((item) => item.id === "strict");
   const allowed = report.cases.find((item) => item.id === "explicitly-allowed");
 
@@ -278,7 +278,7 @@ test("report comparison fails on a per-case ranking regression hidden by unchang
   assert.equal(report.ok, false);
 });
 
-test("eval reports stable comparison fingerprints for suite, cards, engine, scorer, and config", () => {
+test("eval reports stable comparison fingerprints for suite, cards, engine, scorer, and config", async () => {
   const dataDir = tmpDir("fingerprints");
   initializeDataDir({ dataDir });
   const cases = [{
@@ -297,10 +297,10 @@ test("eval reports stable comparison fingerprints for suite, cards, engine, scor
     cases,
   });
 
-  const first = evaluateRecallSuite(dataDir, firstSuite, { limit: 3, threshold: 40 });
-  const repeat = evaluateRecallSuite(dataDir, firstSuite, { limit: 3, threshold: 40 });
-  const changedCard = evaluateRecallSuite(dataDir, changedCardSuite, { limit: 3, threshold: 40 });
-  const changedConfig = evaluateRecallSuite(dataDir, firstSuite, { limit: 2, threshold: 41 });
+  const first = await evaluateRecallSuite(dataDir, firstSuite, { limit: 3, threshold: 40 });
+  const repeat = await evaluateRecallSuite(dataDir, firstSuite, { limit: 3, threshold: 40 });
+  const changedCard = await evaluateRecallSuite(dataDir, changedCardSuite, { limit: 3, threshold: 40 });
+  const changedConfig = await evaluateRecallSuite(dataDir, firstSuite, { limit: 2, threshold: 41 });
 
   for (const field of ["suiteFingerprint", "cardSetFingerprint", "evalConfigFingerprint"]) {
     assert.match(first[field], /^[a-f0-9]{64}$/, field);
@@ -313,13 +313,13 @@ test("eval reports stable comparison fingerprints for suite, cards, engine, scor
   assert.notEqual(first.evalConfigFingerprint, changedConfig.evalConfigFingerprint);
 });
 
-test("held-out business fixture stays precise without engine-specific signals", () => {
+test("held-out business fixture stays precise without engine-specific signals", async () => {
   const root = path.resolve(import.meta.dirname, "..");
   const dataDir = tmpDir("held-out");
   initializeDataDir({ dataDir });
   const suite = path.join(root, "tests", "fixtures", "eval", "held-out.json");
 
-  const report = evaluateRecallSuite(dataDir, suite, { limit: 3, threshold: 40 });
+  const report = await evaluateRecallSuite(dataDir, suite, { limit: 3, threshold: 40 });
 
   assert.equal(report.cardFixtureCount, 6);
   assert.equal(report.ok, true);
@@ -328,13 +328,13 @@ test("held-out business fixture stays precise without engine-specific signals", 
   assert.equal(report.metrics.overRecallRate, 0);
 });
 
-test("public pairwise fixture separates adjacent governance workflows", () => {
+test("public pairwise fixture separates adjacent governance workflows", async () => {
   const root = path.resolve(import.meta.dirname, "..");
   const dataDir = tmpDir("pairwise");
   initializeDataDir({ dataDir });
   const suite = path.join(root, "tests", "fixtures", "eval", "pairwise.json");
 
-  const report = evaluateRecallSuite(dataDir, suite, { limit: 3, threshold: 40 });
+  const report = await evaluateRecallSuite(dataDir, suite, { limit: 3, threshold: 40 });
 
   assert.equal(report.cardFixtureCount, 11);
   assert.equal(report.ok, true);
@@ -343,7 +343,7 @@ test("public pairwise fixture separates adjacent governance workflows", () => {
   assert.equal(report.metrics.overRecallRate, 0);
 });
 
-test("isolated eval contains only fixture cards and never recalls starter cards", () => {
+test("isolated eval contains only fixture cards and never recalls starter cards", async () => {
   const dataDir = tmpDir("fixture-only");
   initializeDataDir({ dataDir });
   const suite = writeSuite(dataDir, "fixture-only.json", {
@@ -367,7 +367,7 @@ test("isolated eval contains only fixture cards and never recalls starter cards"
     }],
   });
 
-  const report = evaluateRecallSuite(dataDir, suite, { limit: 3, threshold: 40 });
+  const report = await evaluateRecallSuite(dataDir, suite, { limit: 3, threshold: 40 });
   const index = JSON.parse(fs.readFileSync(path.join(report.fixtureDataDir, "indexes", "experiences.json"), "utf8"));
   const starterCase = report.cases.find((item) => item.id === "starter-goal-must-not-exist");
 
@@ -376,7 +376,7 @@ test("isolated eval contains only fixture cards and never recalls starter cards"
   assert.equal(report.ok, true);
 });
 
-test("isolated eval result is invariant when the library grows with unrelated cards", () => {
+test("isolated eval result is invariant when the library grows with unrelated cards", async () => {
   const dataDir = tmpDir("library-size");
   initializeDataDir({ dataDir });
   const target = card(
@@ -409,8 +409,8 @@ test("isolated eval result is invariant when the library grows with unrelated ca
     cases: [queryCase],
   });
 
-  const small = evaluateRecallSuite(dataDir, smallSuite, { limit: 4, threshold: 40 });
-  const large = evaluateRecallSuite(dataDir, largeSuite, { limit: 4, threshold: 40 });
+  const small = await evaluateRecallSuite(dataDir, smallSuite, { limit: 4, threshold: 40 });
+  const large = await evaluateRecallSuite(dataDir, largeSuite, { limit: 4, threshold: 40 });
 
   assert.equal(small.cardFixtureCount, 1);
   assert.equal(large.cardFixtureCount, 201);
@@ -419,11 +419,11 @@ test("isolated eval result is invariant when the library grows with unrelated ca
   assert.equal(large.ok, true);
 });
 
-test("paraphrase suite keeps the current lexical recall floor", () => {
+test("paraphrase suite keeps the current lexical recall floor", async () => {
   const dataDir = tmpDir("paraphrase-floor");
   initializeDataDir({ dataDir });
   const suite = path.resolve(new URL("./fixtures/eval/paraphrase.json", import.meta.url).pathname);
-  const report = evaluateRecallSuite(dataDir, suite, { limit: 4, threshold: 40 });
+  const report = await evaluateRecallSuite(dataDir, suite, { limit: 4, threshold: 40 });
   const negatives = report.cases.filter((item) => item.id.startsWith("negative-"));
   assert.equal(negatives.every((item) => item.passed), true);
   assert.ok(report.metrics.passRate >= 0.4, `passRate=${report.metrics.passRate}`);

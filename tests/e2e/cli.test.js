@@ -1758,6 +1758,32 @@ test("hook logs project library warnings without injecting them", () => {
   assert.equal(projectLibrary.warningHashes.length, 1);
 });
 
+test("configuring an isolated recall fixture preserves the default library", (t) => {
+  const scratch = tmpDir("eval-config-isolation");
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const env = {
+    OH_MY_EXPERIENCE_CONFIG_HOME: path.join(scratch, "config"),
+    OH_MY_EXPERIENCE_DATA_DIR: "",
+    OME_HOME: "",
+    TMPDIR: scratch,
+  };
+  const library = path.join(scratch, "library");
+  json(run(["init", "--data-dir", library, "--no-hook", "--json"], { env }));
+  const { fixtureDataDir } = json(run([
+    "eval", "recall", "--suite", "tests/fixtures/eval/core.json", "--json",
+  ], { env }));
+
+  json(run([
+    "config", "set", "retrieval.semantic.enabled", "true", "--data-dir", fixtureDataDir, "--json",
+  ], { env }));
+
+  const defaults = json(run(["config", "get", "--json"], { env }));
+  assert.equal(defaults.dataDir, library);
+  assert.equal(defaults.retrieval.semantic.enabled, false);
+  const fixture = json(run(["config", "get", "--data-dir", fixtureDataDir, "--json"], { env }));
+  assert.equal(fixture.retrieval.semantic.enabled, true);
+});
+
 test("config can point to a custom data directory", () => {
   const dataDir = tmpDir("config-a");
   const nextDir = path.join(os.tmpdir(), `ome-e2e-config-b-${Date.now()}-${Math.random().toString(16).slice(2)}`);

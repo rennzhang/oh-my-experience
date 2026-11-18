@@ -75,7 +75,18 @@ Run:
 ome eval recall --suite <suite.json>
 ```
 
-The recall suite is deterministic and does not call an AI model.
+The recall suite is deterministic and never calls a remote generation model.
+With `retrieval.semantic.enabled`, it reads model assets from the configured
+location. By default, it writes derived vectors to the temporary fixture
+library. Missing models and inference deadlines appear in each case's
+`semantic` status.
+
+The core `evaluateRecallSuite` API is asynchronous. Programmatic callers must
+await its report:
+
+```js
+const report = await evaluateRecallSuite(dataDir, suiteFile, { limit: 4 });
+```
 
 Default behavior is isolated. Fixture experiences are written to a temporary dataDir.
 They do not enter the user's real experience library and cannot affect real

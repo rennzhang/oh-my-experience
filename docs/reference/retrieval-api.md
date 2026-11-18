@@ -20,6 +20,51 @@ status: active
 }
 ```
 
+## Optional local semantic evidence
+
+CLI matching, hooks, and recall evaluation use the asynchronous
+`recallCardEntriesDetailed(cards, prompt, { dataDir, config, timeoutMs,
+matchOptions })` entrypoint. It first applies the existing lexical admission
+contract and only prepares semantic evidence when lexical recall abstains.
+`config` is the `retrieval.semantic` object; `matchOptions` carries the usual
+threshold, limit, project context, and timeout selection policy. One deadline
+covers lexical matching, semantic preparation, and final selection.
+
+The pure `matchCardEntriesDetailed` API remains synchronous. Callers explicitly
+preparing evidence can still pass the result of
+`await prepareSemanticRecall(cards, prompt, { dataDir, config })` as
+`options.semantic`, with the same config as `options.semanticOptions`. This
+lower-level preparation API always requests inference when enabled.
+
+Evidence is keyed by `semanticCardIdentity(card)`, which includes the library
+scope and card ID. The model reads titles and short summaries; it separately
+compares the query against each exclusion condition. Validated semantic
+similarity can satisfy relevance without a lexical anchor, but cannot bypass
+project applicability, lifecycle, required signals, intent gates, or exact
+exclusions. It also retains fuzzy-negative score penalties and the configured
+admission threshold. Exclusion contrast only withholds semantic augmentation;
+it does not revoke an independently valid lexical match.
+
+Semantic supplementation runs only when no lexical candidate passes admission.
+It can add at most one card: the nearest semantic topic must lead other logical
+cards by at least `0.05` cosine. Ambiguous topics abstain. If the nearest card
+fails an applicability or exclusion gate, a less relevant card is not promoted
+in its place.
+Pure discussion or explanation requests require the nearest card to explicitly
+include that intent mode before it can be added through semantic evidence.
+
+When enabled, `diagnostics.semantic` reports `ready`, `unavailable`, or `skipped`
+and its reason. `skipped` means inference was unnecessary: a lexical match,
+no applicable cards, a zero selection limit, or an exhausted lexical deadline.
+Neither vector creation nor inference changes cards or stores raw queries.
+Model installation is explicit; recall performs no network downloads.
+
+When semantic preparation succeeds, diagnostics identify the engine as
+`hybrid-v1` and the scorer as `bm25f-semantic-evidence-v1`. Disabled, skipped, or
+unavailable inference retains the sparse identifiers and reports the semantic
+availability separately. Hook events use these same
+identifiers.
+
 ## Task Envelope
 
 ```json

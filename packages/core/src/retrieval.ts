@@ -9,12 +9,16 @@ import {
   DEFAULT_DIAGNOSTIC_CANDIDATE_LIMIT,
   DEFAULT_RETRIEVAL_LIMIT,
   DEFAULT_RETRIEVAL_THRESHOLD,
+  HYBRID_RETRIEVAL_ENGINE_VERSION,
+  HYBRID_RETRIEVAL_SCORER_VERSION,
   RETRIEVAL_ENGINE_VERSION,
   RETRIEVAL_SCORER_VERSION,
 } from "./retrieval-contract.js";
 import { getSignalDefinition, isKnownSignalId } from "./signal-registry.js";
 import type { ProjectContext } from "./schema.js";
 import { cardSimilarity, type SimilarCardHint } from "./similarity.js";
+import { addDistinctSemanticCandidate } from "./semantic-admission.js";
+import { SEMANTIC_DEFAULTS, type SemanticOptions, type SemanticRecall } from "./semantic-types.js";
 
 export interface MatchResult {
   card: CardIndexEntry;
@@ -68,6 +72,7 @@ export interface RetrievalDiagnostics {
   abstainReason: string | null;
   selectedCardIds: string[];
   candidates: RetrievalCandidateDiagnostic[];
+  semantic?: Pick<SemanticRecall, "status" | "reason">;
 }
 
 export interface DetailedMatchResult {
@@ -82,9 +87,11 @@ export interface MatchOptions {
   failOpenOnTimeout?: boolean;
   projectContext?: ProjectContext | null;
   additionalContextMaxChars?: number;
+  semantic?: SemanticRecall;
+  semanticOptions?: SemanticOptions;
 }
 
-interface ExplainMetadata {
+export interface ExplainMetadata {
   libraries?: ExperienceLibrary[];
   warnings?: string[];
 }
@@ -133,6 +140,7 @@ export function matchCardEntriesDetailed(
 ): DetailedMatchResult {
   const started = Date.now();
   const threshold = options.threshold ?? DEFAULT_RETRIEVAL_THRESHOLD;
+  const usesSemantic = options.semanticOptions?.enabled && options.semantic?.status === "ready";
   const limit = options.limit ?? DEFAULT_RETRIEVAL_LIMIT;
   const envelope = buildTaskEnvelope(prompt);
   const plan = buildQueryPlan(envelope);
@@ -151,10 +159,15 @@ export function matchCardEntriesDetailed(
       timedOut = true;
       break;
     }
-    const result = scoreDocument(doc, plan, corpus.length);
-    evaluated.push(result);
+    evaluated.push(scoreDocument(doc, plan, corpus.length));
   }
-  const admitted = evaluated.map((result) => applyAdmissionContract(result, threshold));
+  const lexicalAdmitted = evaluated.map((result) => applyAdmissionContract(result, threshold));
+  const semanticCandidates = usesSemantic && !timedOut && !lexicalAdmitted.some(candidate => candidate.eligible)
+    ? addDistinctSemanticCandidate(evaluated, options.semantic!, options.semanticOptions || SEMANTIC_DEFAULTS, envelope.intentModes)
+    : evaluated;
+  const admitted = semanticCandidates === evaluated
+    ? lexicalAdmitted
+    : semanticCandidates.map((result) => applyAdmissionContract(result, threshold));
   const ranked = applyReciprocalRankFusion(admitted.filter((result) => result.eligible));
   const collapsed = collapseSimilar(ranked.sort(compareMatchScore));
   const diversified = diversify(collapsed.results);
@@ -195,8 +208,8 @@ export function matchCardEntriesDetailed(
   return {
     matches,
     diagnostics: {
-      engineVersion: RETRIEVAL_ENGINE_VERSION,
-      scorerVersion: RETRIEVAL_SCORER_VERSION,
+      engineVersion: usesSemantic ? HYBRID_RETRIEVAL_ENGINE_VERSION : RETRIEVAL_ENGINE_VERSION,
+      scorerVersion: usesSemantic ? HYBRID_RETRIEVAL_SCORER_VERSION : RETRIEVAL_SCORER_VERSION,
       threshold,
       limit,
       inputCardCount: cardsInput.length,
@@ -210,6 +223,9 @@ export function matchCardEntriesDetailed(
       abstainReason,
       selectedCardIds: matches.map((match) => match.card.id),
       candidates: candidateRows,
+      ...(options.semantic && options.semantic.status !== "disabled" ? {
+        semantic: { status: options.semantic.status, reason: options.semantic.reason },
+      } : {}),
     },
   };
 }
@@ -236,7 +252,7 @@ export function explainMatchFromCards(cards: CardIndexEntry[], prompt: string, o
   return explainMatchedCards(prompt, detailed, options, metadata, cards);
 }
 
-function explainMatchedCards(prompt: string, detailed: DetailedMatchResult, options: MatchOptions, metadata: ExplainMetadata, cards: CardIndexEntry[]) {
+export function explainMatchedCards(prompt: string, detailed: DetailedMatchResult, options: MatchOptions, metadata: ExplainMetadata, cards: CardIndexEntry[]) {
   const { matches, diagnostics } = detailed;
   return {
     ok: true,
@@ -516,7 +532,7 @@ function applyAdmissionContract(result: ScoredCard, threshold: number): ScoredCa
   if (result.score < threshold) {
     return { ...result, eligible: false, rejectionReason: `below-threshold:${result.score}<${threshold}` };
   }
-  if (!result.strongAnchor && result.evidenceFamilies.length < 2) {
+  if (!result.strongAnchor && !result.evidenceFamilies.includes("semantic") && result.evidenceFamilies.length < 2) {
     return { ...result, eligible: false, rejectionReason: "insufficient-independent-evidence" };
   }
   return result;

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ConfigSchema, type Config } from "./schema.js";
 import { ensureStarterCards } from "./cards.js";
+import { SEMANTIC_DEFAULTS } from "./semantic-types.js";
 import {
   DEFAULT_ADDITIONAL_CONTEXT_MAX_CHARS,
   DEFAULT_BASELINE_MAX_CHARS,
@@ -56,6 +57,7 @@ export function createDefaultConfig(dataDir: string): Config {
         maxChars: DEFAULT_MENU_MAX_CHARS,
         scoreMargin: DEFAULT_MENU_SCORE_MARGIN,
       },
+      semantic: { ...SEMANTIC_DEFAULTS },
     },
     hooks: {
       providers: {
@@ -160,7 +162,6 @@ export function setConfigValue(dataDir: string, key: string, value: string, { co
   if (key !== "dataDir") {
     const next = setNestedConfig(config, key, parseConfigValue(value));
     const saved = saveConfig(dataDir, next);
-    writeDataDirPointer(saved.dataDir, configHome);
     return {
       ok: true,
       changed: JSON.stringify(config) !== JSON.stringify(saved),

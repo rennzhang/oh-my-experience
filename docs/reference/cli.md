@@ -77,6 +77,65 @@ When the current working directory is inside a project, recall reads the global
 `<project-root>/.oh-my-experience/`. Use `--cwd` when a script needs to test a
 specific project context.
 
+## Optional Semantic Recall
+
+```bash
+ome semantic install
+ome semantic status
+ome semantic status --json
+ome semantic index
+ome semantic index --cwd /path/to/project --json
+ome config set retrieval.semantic.enabled true
+ome match "<task>" --explain --json
+ome config set retrieval.semantic.enabled false
+```
+
+Semantic recall defaults to disabled. `install` downloads and verifies the
+pinned local multilingual embedding model into the configured model directory;
+it does not enable recall, change config, install hooks, or modify cards.
+`retrieval.semantic.modelDir` selects a custom asset directory; `null` uses
+`<dataDir>/models/<pinned identity>`.
+
+`status` reads and verifies the local model assets without network access or
+inference. `index` reads the same global/project library stack as recall and
+warms the derived embedding cache under the global data directory. `--cwd`
+chooses the project context for `index`; no project or global cards are written.
+Indexing works while semantic recall is disabled and excludes inactive,
+`recall: off`, and baseline cards. Editing a title, summary, or exclusion causes
+the corresponding text to be embedded again on the next use.
+
+All three commands print a human summary by default and accept `--json` or
+`--format json`. Model command JSON includes `status` (`ready` or `unavailable`),
+`reason`, `modelId`, `modelDir`, `dimensions`, `maxTokens`, per-file `assets`,
+and the current `enabled` flag. Index JSON includes `status`, `reason`,
+`modelId`, `modelDir`, `cardCount`, `textCount`, `cacheHits`, `embeddedTexts`,
+`cacheDir`, `enabled`, `projectContext`, `libraries`, and `warnings`. An
+unavailable status or index exits non-zero while retaining that structured
+diagnostic; thrown errors use the normal JSON error contract.
+
+Only `install` downloads assets. Status, indexing, matching, hooks, and recall
+evaluation use local files and never download a missing model. A missing,
+corrupt, incompatible, or slow model leaves the lexical recall path available;
+semantic diagnostics explain why it was unavailable. Matching, hooks, and recall
+evaluation first check lexical admission and report `skipped` when model work is
+unnecessary. Semantic-only work reuses a local tokenizer/ONNX worker across CLI
+processes; it starts on demand and exits after 30 seconds idle. No service setup
+is needed.
+
+Standalone preparation has a 5-second default deadline, indexing has a
+120-second default, and hooks share their existing `retrieval.hookTimeoutMs`
+deadline across lexical and semantic work. Expired active inference terminates
+its worker; a queued timeout does not terminate another caller's request. Cold
+model startup and uncached card embeddings can consume that budget before
+semantic candidates are ready, so pre-indexing and worker reuse reduce different
+parts of the cost.
+
+When semantic recall is enabled, `ome eval recall` exercises the configured
+local deterministic embedding inference alongside lexical retrieval; it does
+not request remote model generation. No benchmark improvement is implied by
+enabling the feature. See the [retrieval architecture](../architecture/retrieval-engine.md#optional-semantic-candidates)
+for the model, storage, exclusions, and runtime costs.
+
 ## Sources
 
 ```bash

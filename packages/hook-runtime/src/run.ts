@@ -41,6 +41,7 @@ import {
   buildTelemetryFingerprint,
 } from "../../core/src/stats.js";
 
+import { recallCardEntriesDetailed } from "../../core/src/semantic-embedding.js";
 type HookPayload = Record<string, any>;
 
 export async function runHook({ dataDir = defaultDataDir(), input = null }: { dataDir?: string; input?: HookPayload | null } = {}) {
@@ -69,12 +70,16 @@ export async function runHook({ dataDir = defaultDataDir(), input = null }: { da
       options: baselineOptionsFromConfig(config.retrieval),
       sessionId: normalized.sessionId,
     });
-    const retrieval = matchCardEntriesDetailed(cards, prompt, {
-      limit: config.retrieval.maxCards,
-      threshold: config.retrieval.minScore,
-      timeoutMs: config.retrieval.hookTimeoutMs,
-      failOpenOnTimeout: true,
-      projectContext,
+    const retrieval = await recallCardEntriesDetailed(cards, prompt, {
+      dataDir,
+      config: config.retrieval.semantic,
+      timeoutMs: Math.max(1, config.retrieval.hookTimeoutMs - (Date.now() - started)),
+      matchOptions: {
+        limit: config.retrieval.maxCards,
+        threshold: config.retrieval.minScore,
+        failOpenOnTimeout: true,
+        projectContext,
+      },
     });
     const matches = retrieval.matches;
     const matchedContext = renderAdditionalContext(matches, {
@@ -112,8 +117,8 @@ export async function runHook({ dataDir = defaultDataDir(), input = null }: { da
       id: crypto.randomUUID(),
       kind: "hook",
       schemaVersion: HOOK_TELEMETRY_SCHEMA_VERSION,
-      engineVersion: RETRIEVAL_ENGINE_VERSION,
-      scorerVersion: RETRIEVAL_SCORER_VERSION,
+      engineVersion: retrieval.diagnostics.engineVersion,
+      scorerVersion: retrieval.diagnostics.scorerVersion,
       libraryFingerprint: buildTelemetryFingerprint({
         cardSetFingerprint,
         libraries: stack.libraries.map((library) => ({
@@ -149,6 +154,7 @@ export async function runHook({ dataDir = defaultDataDir(), input = null }: { da
         truncated: retrieval.diagnostics.candidateListTruncated,
         unavailableReason: null,
         cards: retrieval.diagnostics.candidates.map(candidateTelemetry),
+        ...(retrieval.diagnostics.semantic ? { semantic: retrieval.diagnostics.semantic } : {}),
       },
       selectionStage: {
         selectedCardIds: selectedCards.map((card) => card.id),
@@ -337,14 +343,14 @@ function sanitizeEnvelope(envelope: TaskEnvelope) {
 function successOutput(additionalContext: string, provider?: string, baselineCardCount = 0) {
   if (!additionalContext) return {};
   return {
+    ...(baselineCardCount > 0 && provider === "omp" ? { omeBaselineCardCount: baselineCardCount } : {}),
+    ...(baselineCardCount > 0 && provider === "codex" ? { systemMessage: `OME · 已注入 ${baselineCardCount} 张基线卡` } : {}),
     hookSpecificOutput: {
       hookEventName: "UserPromptSubmit",
       additionalContext,
     },
   };
 }
-    ...(baselineCardCount > 0 && provider === "omp" ? { omeBaselineCardCount: baselineCardCount } : {}),
-    ...(baselineCardCount > 0 && provider === "codex" ? { systemMessage: `OME · 已注入 ${baselineCardCount} 张基线卡` } : {}),
 
 function inferProvider(payload: HookPayload): string {
   if (payload.cursor_version || Array.isArray(payload.workspace_roots) || payload.hook_event_name === "beforeSubmitPrompt" || payload.hookEventName === "beforeSubmitPrompt") {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { INTENT_MODES } from "./intent-rules.js";
 import { OPERATION_PHASES } from "./operation-phases.js";
+import { SEMANTIC_DEFAULTS } from "./semantic-types.js";
 import {
   DEFAULT_ADDITIONAL_CONTEXT_MAX_CHARS,
   DEFAULT_BASELINE_MAX_CHARS,
@@ -78,6 +79,12 @@ export const ConfigSchema = z.object({
       maxCards: z.number().int().positive().default(DEFAULT_MENU_MAX_CARDS),
       maxChars: z.number().int().positive().default(DEFAULT_MENU_MAX_CHARS),
       scoreMargin: z.number().min(0).max(100).default(DEFAULT_MENU_SCORE_MARGIN),
+    }).default({}),
+    semantic: z.object({
+      enabled: z.boolean().default(SEMANTIC_DEFAULTS.enabled),
+      modelDir: z.string().min(1).nullable().default(SEMANTIC_DEFAULTS.modelDir),
+      minSimilarity: z.number().min(0).max(1).default(SEMANTIC_DEFAULTS.minSimilarity),
+      negativeMargin: z.number().min(0).max(1).default(SEMANTIC_DEFAULTS.negativeMargin),
     }).default({}),
   }).default({}),
   hooks: z.object({

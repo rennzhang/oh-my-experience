@@ -25,6 +25,7 @@ matcher.normalize
   -> library stack: global dataDir + optional project library
   -> status, scope, and routing gates
   -> field-aware BM25F candidate ranking
+  -> optional local short-summary semantic candidates
   -> bounded lexical evidence scoring
   -> exact negative hard rejects
   -> near-duplicate collapse and project preference
@@ -54,6 +55,14 @@ Implementation:
   active-card loading.
 - `packages/core/src/similarity.ts`: lightweight card/candidate similarity used
   for merge suggestions and duplicate suppression without external embeddings.
+- `packages/core/src/semantic-types.ts`: opt-in defaults, options, and scoped
+  card identities shared by config and retrieval.
+- `packages/core/src/semantic-model.ts`: explicit model installation and local
+  asset verification.
+- `packages/core/src/semantic-embedding.ts`: bounded local inference and the
+  derived embedding cache.
+- `packages/core/src/semantic-service.ts`: authenticated local worker discovery,
+  serialized inference, request deadlines, and idle cleanup across CLI processes.
 
 ## Two Delivery Channels
 
@@ -94,16 +103,111 @@ files instead of disabling recall for the whole library.
 
 ### Why No Database Yet
 
-Measured on this repository's data shape: a 900-card index loads in ~13 ms,
-while BM25 tokenization and scoring take ~1.6 s; at 30 cards the whole hook is
-~0.2 s and process startup dominates. A SQLite or vector store would add a
-native dependency, migration surface, and cold-start cost without changing the
-scoring bill or the recall ceiling. The current JSON index plus the
-low-confidence menu is the deliberate stopping point. Revisit storage when the
-card set passes a few hundred cards, when the menu catalog stops fitting a
-prompt budget, or when semantic candidates are added; then the index seam
-(`readFreshCardIndex` / `cardSourceFingerprint`) is the place to swap in
-SQLite FTS5 or an in-memory vector index.
+Measured on this repository's sparse data shape: a 900-card index loads in
+~13 ms, while BM25 tokenization and scoring take ~1.6 s; at 30 cards the whole
+hook is ~0.2 s and process startup dominates. These are sparse-path observations,
+not semantic benchmarks. The optional semantic path uses a derived local file
+cache rather than a vector database. Card Markdown and the existing card index
+remain authoritative; model vectors can be recreated from them. Revisit storage
+when measured card-set size or lookup cost justifies the migration surface.
+
+## Optional Semantic Candidates
+
+`retrieval.semantic.enabled` defaults to `false`. When enabled, OME adds local
+embedding evidence to the existing retrieval pipeline. The model is
+`Xenova/paraphrase-multilingual-MiniLM-L12-v2`, pinned to revision
+`2c4055b12046f11709e9df2c122e59ffbdc2f900`, with 384-dimensional vectors and a
+512-token input limit. It uses the quantized ONNX model and its tokenizer.
+There is no Magpie or remote embedding-service dependency.
+
+The positive embedding is exactly the card title, a newline, and its short
+summary. It does not embed the full rule or copy session transcripts. Each
+nonblank negative condition is embedded independently; the strongest negative
+cosine is retained. Semantic admission requires a positive cosine of at least
+`retrieval.semantic.minSimilarity` (default `0.45`) and a margin of at least
+`retrieval.semantic.negativeMargin` (default `0.05`) over that negative evidence.
+Existing active-status, recall-policy, project/module scope, intent, routing,
+and exact exclusion gates remain in force. Baseline cards remain outside
+matching. A similar summary is a candidate, not permission to ignore a card's
+applicability contract.
+
+Semantic evidence can establish independent relevance without a lexical anchor.
+A failed semantic contrast check only declines that augmentation; it does not
+veto an otherwise valid lexical match. Existing fuzzy-negative score penalties
+still apply after semantic evidence is considered.
+
+Lexical admission has priority. If any lexical candidate already passes the
+existing contract, semantic neighbors add no context. Otherwise the nearest
+semantic card may contribute evidence only when it leads the next logical card
+by at least `0.05` cosine. At most one semantic-only card is added. Ambiguous
+topics abstain; a nearest card rejected by routing or exclusions does not cause
+an unrelated runner-up to be injected.
+Pure discussion or explanation requests additionally require an explicit
+matching `intentModes.include` on the semantic card. This restriction applies
+only to semantic supplementation and preserves existing lexical decisions.
+
+The library-scope plus card-id identity keeps global and project cards distinct.
+Embedding reuse is keyed by the pinned model identity and exact text hash, so
+editing titles, summaries, or exclusions invalidates the affected vectors
+without rewriting cards. Derived card and negative vectors live under
+`<dataDir>/cache/semantic/<model hash>/`; the cache stores hashes and vectors,
+not a second set of editable cards. Query vectors and raw prompt text are not
+persisted by semantic recall. The existing opt-in raw-prompt telemetry setting
+is independent of this cache.
+
+Installation is explicit with `ome semantic install`. It downloads only model
+assets, checks their pinned sizes and SHA-256 hashes, and installs the verified
+directory atomically. It does not enable recall. The managed directory is under
+`<dataDir>/models/`; `retrieval.semantic.modelDir` can select a different local
+directory. `ome semantic status` verifies assets without inference or network
+access. `ome semantic index --cwd <project>` warms the cache for the actual
+global/project library stack, even while the feature is disabled; it performs
+no card writes. Enabling uses the existing config setter:
+
+```bash
+ome config set retrieval.semantic.enabled true
+```
+
+After installation, recall and indexing operate offline. CLI matching, hooks,
+and evaluation check lexical admission first. Reliable lexical matches, no
+applicable cards, zero selection limits, and exhausted lexical deadlines skip
+model work and report the reason as `diagnostics.semantic.status: "skipped"`.
+
+When inference is needed, clients lazily share a detached local worker for the
+same canonical data/model directories and runtime build. Its tokenizer and ONNX
+session survive individual CLI exits. Inference is serialized behind a bounded
+queue over authenticated private sockets (named pipes on Windows); no service
+installation or startup task is required. The worker exits after 30 seconds
+without work, removing its metadata and socket and releasing model memory.
+
+Verified model asset metadata is checked on each request. A file identity,
+size, mtime, or ctime change discards the loaded session and repeats pinned
+SHA-256 verification. Edits that restore file size and mtime still invalidate
+through ctime. Card-vector files retain their exact-text invalidation contract.
+
+Missing, corrupt, or incompatible assets, inference errors, and deadline expiry
+report unavailable semantic evidence and leave sparse retrieval available.
+Clients enforce their own deadline outside native ONNX execution: expiry of an
+active request terminates its authenticated worker; expiry while waiting does
+not terminate another caller's active request. Later requests can start a new
+worker after a crash or termination. The default standalone preparation
+deadline is 5 seconds, the explicit index deadline is 120 seconds, and hooks
+share their remaining `retrieval.hookTimeoutMs` budget (4 seconds by default).
+Cold startup or an uncached library can still exhaust that budget. Pre-indexing
+reduces card embedding work; worker reuse amortizes model startup until idle exit.
+
+Costs include about 135 MB of pinned model/tokenizer downloads, additional local
+runtime dependencies, model memory while the worker is alive, and a growing
+derived vector cache. `status` reads model assets to verify checksums. There is
+no remote per-query charge. Quality and latency still require evaluation on
+representative prompts; this feature makes no benchmark-gain claim. Enabled
+recall evaluation runs local deterministic embedding inference, not remote
+model generation.
+
+Set `retrieval.semantic.enabled` back to `false` to return to the sparse path.
+The disabled setting leaves the previous retrieval telemetry fingerprint
+unchanged. Enabled options participate in that fingerprint, keeping sparse and
+semantic snapshots separate.
 
 
 ## Requirements
@@ -129,8 +233,9 @@ same boundaries the user originally corrected.
 ## Retrieval v2 Strategy
 
 Retrieval v2 (`sparse-v2`) is local, deterministic, and does not require an
-embedding model, vector database, or external search service. It separates two
-questions that older sparse scorers often mix together:
+embedding model, vector database, or external search service in its default
+configuration. Optional semantic candidates supplement it as described above.
+It separates two questions that older sparse scorers often mix together:
 
 1. **Which candidate should rank first?** Field-aware BM25F supplies a sparse
    ranking channel.
@@ -191,10 +296,10 @@ No external search service is required.
 
 ## Current Limits
 
-The current engine is deliberately sparse, local, and deterministic. It does
-not claim full semantic understanding. Its largest failure mode is broad
-keyword overlap: a card can look relevant because the prompt mentions the same
-surface words while the actual workflow is different.
+The default engine is sparse, local, and deterministic. Optional short-summary
+embeddings broaden the candidate evidence but do not establish full workflow
+understanding. Broad overlap remains a failure mode: a card can look relevant
+while the actual workflow is different.
 
 Mitigations are layered:
 

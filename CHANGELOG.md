@@ -10,6 +10,26 @@ contributors, or release safety.
 
 ### Added
 
+- Opt-in local semantic recall over card titles and short summaries, using a
+  pinned multilingual MiniLM ONNX model. Existing applicability, routing, and
+  exact exclusion gates still apply; separately embedded negative criteria
+  provide a configurable similarity margin. Recall remains offline and
+  deadline-bounded, falling back to sparse evidence when semantic inference is
+  unavailable.
+- `ome semantic install|status|index` separates explicit model downloads from
+  activation through `ome config set retrieval.semantic.enabled true`.
+  Indexing warms a derived global/project card-vector cache without modifying
+  cards; all three commands support human and JSON output.
+- Validated `retrieval.semantic` options default to `enabled: false`,
+  `modelDir: null`, `minSimilarity: 0.45`, and `negativeMargin: 0.05`. Older
+  configs keep working, and disabled semantic options preserve the existing
+  retrieval telemetry fingerprint. Enabled options identify a separate
+  retrieval snapshot. Recall evaluation uses local inference when enabled;
+  no benchmark improvement is claimed.
+- Semantic supplementation preserves reliable lexical matches and adds at most
+  one clearly leading candidate when lexical recall abstains. Close semantic
+  competitors abstain; pure discussion/explanation requires an explicit intent
+  route. Model installation honors environment proxy settings.
 - OMP's terminal UI and the Codex hook show the count of baseline cards
   delivered on the current turn. OMP clients over ACP receive the rules as
   hidden context and can inspect delivery in the hook log.
@@ -37,6 +57,18 @@ contributors, or release safety.
 
 ### Changed
 
+- The core `evaluateRecallSuite` API now returns a Promise so configured local
+  inference is exercised by the same evaluator; programmatic callers must await
+  the report. Ready semantic runs identify `hybrid-v1` in diagnostics and events.
+- Matching, hooks, and recall evaluation now check lexical admission before
+  starting local inference, reporting `skipped` when model work is unnecessary.
+  Semantic requests share an authenticated local tokenizer/ONNX worker across
+  CLI processes. It starts on demand, exits after 30 seconds idle, revalidates
+  changed model assets, and terminates active native inference on deadline
+  without terminating other requests for a queued timeout.
+- English discussion intent is case-insensitive, keeping capitalized discussion
+  requests within the same informational boundary.
+
 - Prompt-time recall reads `indexes/experiences.json` when its source
   fingerprint matches the active Markdown files, instead of parsing every card
   on each prompt. Stale indexes fall back to Markdown, and malformed active
@@ -47,6 +79,10 @@ contributors, or release safety.
 
 - Reinitializing a library preserves archived starter cards without reseeding
   active copies.
+
+- Setting a runtime option in a temporary library preserves the default library
+  path. Isolated recall evaluation keeps derived semantic vectors in the
+  temporary fixture library and reads model assets from the configured location.
 
 ## 0.6.0 — 2026-11-17
 

@@ -1,5 +1,7 @@
 export const RETRIEVAL_ENGINE_VERSION = "sparse-v2";
 export const RETRIEVAL_SCORER_VERSION = "bm25f-evidence-v2";
+export const HYBRID_RETRIEVAL_ENGINE_VERSION = "hybrid-v1";
+export const HYBRID_RETRIEVAL_SCORER_VERSION = "bm25f-semantic-evidence-v1";
 
 export const DEFAULT_RETRIEVAL_LIMIT = 4;
 export const DEFAULT_RETRIEVAL_THRESHOLD = 40;

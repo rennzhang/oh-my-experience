@@ -228,8 +228,7 @@ test("baseline cards leave the matching set and deliver on turn 1, 6, 11", async
   const dataDir = tmpDir("baseline-cadence");
   initializeDataDir({ dataDir });
   removeStarterCards(dataDir);
-  // saveConfig, not setConfigValue: the latter also repoints the global config
-  // pointer, which would overwrite the user's real config during tests.
+  // Keep this test scoped to its fixture library.
   setRefreshTurns(dataDir, 5);
   writeCard(dataDir, baseCard("baseline-rule", {
     triggers: ["baseline-only-trigger"],
@@ -242,18 +241,18 @@ test("baseline cards leave the matching set and deliver on turn 1, 6, 11", async
   assert.equal(explained.matches.length, 0);
   assert.deepEqual(explained.diagnostics.baselineExcludedCardIds, ["baseline-rule"]);
 
-  const receipts = [];
   const delivered = [];
+  const receipts = [];
   for (let turn = 1; turn <= 11; turn += 1) {
     const output = await runHook({
       dataDir,
       input: { provider: "omp", prompt: "unrelated question", session_id: "cadence-session", turn_id: `t${turn}` },
     });
-    if (output.omeBaselineCardCount !== undefined) receipts.push([turn, output.omeBaselineCardCount]);
     if (output.hookSpecificOutput?.additionalContext) delivered.push(turn);
+    if (output.omeBaselineCardCount !== undefined) receipts.push([turn, output.omeBaselineCardCount]);
   }
-  assert.deepEqual(receipts, [[1, 1], [6, 1], [11, 1]]);
   assert.deepEqual(delivered, [1, 6, 11]);
+  assert.deepEqual(receipts, [[1, 1], [6, 1], [11, 1]]);
 
   const event = lastHookEvent(dataDir);
   assert.deepEqual(event.baseline.deliveredCardIds, ["baseline-rule"]);
@@ -733,7 +732,7 @@ test("doctor survives a syntactically broken config and still reports cards", ()
   assert.match(record.errors.join("\n"), /project library: card uses unknown applies_to values: broken-json-phase/);
 });
 
-test("isolated eval fixtures keep project_keys and contradictory scope semantics", () => {
+test("isolated eval fixtures keep project_keys and contradictory scope semantics", async () => {
   const dataDir = tmpDir("eval-scope-parity");
   const projectRoot = tmpDir("eval-scope-parity-root");
   fs.writeFileSync(path.join(projectRoot, "package.json"), JSON.stringify({ name: "eval-project-one" }), "utf8");
@@ -763,7 +762,7 @@ test("isolated eval fixtures keep project_keys and contradictory scope semantics
 
   const suiteFile = path.join(tmpDir("eval-scope-suite"), "scope-parity.json");
   fs.writeFileSync(suiteFile, JSON.stringify(suite), "utf8");
-  const report = evaluateRecallSuite(dataDir, suiteFile, { limit: 4, threshold: 40 });
+  const report = await evaluateRecallSuite(dataDir, suiteFile, { limit: 4, threshold: 40 });
   assert.equal(report.ok, true, JSON.stringify(report.cases));
   assert.equal(report.cases.find((item) => item.id === "array-hit").passed, true);
   assert.equal(report.cases.find((item) => item.id === "global-conflict-miss").passed, true);
