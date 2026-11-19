@@ -74,7 +74,7 @@ card; how the agent uses that reminder stays part of the workflow.
 
 - Local-first recall: no network calls on the prompt-time path.
 - Draft approval before recall: `candidate -> draft -> active -> archived`.
-- Codex, Claude, Cursor, and OMP (OhMyPi) hooks using the same local runtime.
+- Codex, Claude, Cursor, OMP (OhMyPi), and Antigravity CLI hooks using the same local runtime.
 - Native Codex/Claude user-only evidence indexing for deep retrospectives.
 - Global libraries plus optional project libraries at `.oh-my-experience/`.
 - Explainable matching with scores, reasons, and compact injected context.

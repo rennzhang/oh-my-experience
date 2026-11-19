@@ -7,8 +7,8 @@ status: active
 
 ## Purpose
 
-Provider adapters isolate Codex, Claude, Cursor, and OMP hook differences from the core
-retrieval engine.
+Provider adapters isolate Codex, Claude, Cursor, OMP, and Antigravity CLI hook
+differences from the core retrieval engine.
 
 ## Target Interface
 
@@ -40,7 +40,7 @@ interface ProviderAdapter {
 
 ## Current Shape
 
-Codex, Claude, Cursor, and OMP use the shared hook runtime and inject additional context
+Codex, Claude, Cursor, OMP, and Antigravity CLI use the shared hook runtime and inject additional context
 through provider-specific hook output. Adapter code lives under
 `packages/adapters/agents/<provider>/` and owns install/status/uninstall.
 
@@ -52,3 +52,10 @@ runtime; the extension delivers the returned `additionalContext` to OMP.
 It does not change `prompt` or `systemPrompt`, or duplicate retrieval scoring.
 Install, status, uninstall, and doctor use the same target resolver;
 [OMP setup](../guides/setup.md#omp-ohmypi) documents its flags and profile rules.
+
+## Antigravity CLI hook
+
+The `agy` adapter registers a named `PreInvocation` hook in the shared
+Antigravity config. The runtime reads `lastUserInput` on the first model
+invocation of each CLI turn and injects recalled context as a system-message
+step. Desktop and IDE invocations return an empty result.

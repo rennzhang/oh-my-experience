@@ -12,6 +12,7 @@ const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), "ome-e2e-codex-home-"));
 
 const cursorHome = fs.mkdtempSync(path.join(os.tmpdir(), "ome-e2e-cursor-home-"));
 const ompHome = fs.mkdtempSync(path.join(os.tmpdir(), "ome-e2e-omp-home-"));
+const agyHome = fs.mkdtempSync(path.join(os.tmpdir(), "ome-e2e-agy-home-"));
 
 function tmpDir(name) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `ome-e2e-${name}-`));
@@ -980,7 +981,7 @@ test("interactive init exposes first-run choices without migration prompts", () 
   assert.match(result.stdout, /Enter accepts path defaults · confirmation requires y\/n · Ctrl\+C cancels/);
   assert.match(result.stdout, /Which agents should OME connect/);
   assert.match(result.stdout, /Codex is the best-tested path today/);
-  assert.match(result.stdout, /Choices: codex, claude, cursor, omp, all, none/);
+  assert.match(result.stdout, /Choices: codex, claude, cursor, omp, agy, all, none/);
   assert.match(result.stdout, /Setup summary/);
   assert.match(result.stdout, /Recall is ready for your next agent task/);
   assert.match(result.stdout, /Send this to your selected agent so the hook can recall relevant experience automatically/);
@@ -1453,30 +1454,77 @@ test("init installs claude hook through the same runtime command", () => {
   assert.equal(doctor.checked.agentSkills[0].inSync, true);
 });
 
-test("init provider all installs hooks and skills for Codex, Claude, Cursor, and OMP", () => {
+test("init provider all installs hooks and skills for every supported agent", () => {
   const dataDir = tmpDir("all-provider-skills");
   const localCodexHome = tmpDir("all-provider-codex-home");
   const claudeHome = tmpDir("all-provider-claude-home");
   const localCursorHome = tmpDir("all-provider-cursor-home");
 
-  const installed = json(run(["init", "--provider", "all", "--data-dir", dataDir, "--codex-home", localCodexHome, "--claude-home", claudeHome, "--cursor-home", localCursorHome, "--json"]));
-  assert.deepEqual(installed.hooks.map((hook) => hook.provider), ["codex", "claude", "cursor", "omp"]);
-  assert.deepEqual(installed.skills.map((skill) => skill.provider), ["codex", "claude", "cursor", "omp"]);
+  const options = ["--data-dir", dataDir, "--codex-home", localCodexHome, "--claude-home", claudeHome, "--cursor-home", localCursorHome, "--agy-home", agyHome, "--json"];
+  const providers = ["codex", "claude", "cursor", "omp", "agy"];
+  const installed = json(run(["init", "--provider", "all", ...options]));
+  assert.deepEqual(installed.hooks.map((hook) => hook.provider), providers);
+  assert.deepEqual(installed.skills.map((skill) => skill.provider), providers);
   assert.equal(fs.existsSync(path.join(localCodexHome, "skills", "oh-my-experience", "SKILL.md")), true);
   assert.equal(fs.existsSync(path.join(claudeHome, "skills", "oh-my-experience", "SKILL.md")), true);
   assert.equal(fs.existsSync(path.join(localCursorHome, "skills", "oh-my-experience", "SKILL.md")), true);
 
-  const doctor = json(run(["doctor", "--data-dir", dataDir, "--codex-home", localCodexHome, "--claude-home", claudeHome, "--cursor-home", localCursorHome, "--json"]));
+  const doctor = json(run(["doctor", ...options]));
   assert.equal(doctor.ok, true, doctor.errors.join("\n"));
-  assert.deepEqual(doctor.checked.agentSkills.map((skill) => skill.provider), ["codex", "claude", "cursor", "omp"]);
-  assert.deepEqual(doctor.checked.agentSkills.map((skill) => skill.inSync), [true, true, true, true]);
+  assert.deepEqual(doctor.checked.agentSkills.map((skill) => skill.provider), providers);
+  assert.deepEqual(doctor.checked.agentSkills.map((skill) => skill.inSync), providers.map(() => true));
 
-  const removed = json(run(["uninstall", "--provider", "all", "--data-dir", dataDir, "--codex-home", localCodexHome, "--claude-home", claudeHome, "--cursor-home", localCursorHome, "--json"]));
-  assert.deepEqual(removed.skills.map((skill) => skill.provider), ["codex", "claude", "cursor", "omp"]);
-  assert.deepEqual(removed.skills.map((skill) => skill.uninstalled), [true, true, true, true]);
+  const removed = json(run(["uninstall", "--provider", "all", ...options]));
+  assert.deepEqual(removed.skills.map((skill) => skill.provider), providers);
+  assert.deepEqual(removed.skills.map((skill) => skill.uninstalled), providers.map(() => true));
   assert.equal(fs.existsSync(path.join(localCodexHome, "skills", "oh-my-experience")), false);
   assert.equal(fs.existsSync(path.join(claudeHome, "skills", "oh-my-experience")), false);
   assert.equal(fs.existsSync(path.join(localCursorHome, "skills", "oh-my-experience")), false);
+});
+
+test("agy installs its own PreInvocation hook and recalls only the first model invocation", () => {
+  const home = tmpDir("agy-home");
+  const dataDir = tmpDir("agy-data");
+  const hookFile = path.join(home, "config", "hooks.json");
+  const foreign = { herdr: { PreInvocation: [{ type: "command", command: "foreign-hook", timeout: 10 }] } };
+  fs.mkdirSync(path.dirname(hookFile), { recursive: true });
+  fs.writeFileSync(hookFile, JSON.stringify(foreign));
+  const options = ["--provider", "agy", "--agy-home", home, "--data-dir", dataDir, "--json"];
+  const config = () => JSON.parse(fs.readFileSync(hookFile, "utf8"));
+  json(run(["init", "--dry-run", ...options]));
+  assert.deepEqual(config(), foreign);
+  const setup = json(run(["init", ...options]));
+  const hooks = config();
+  assert.deepEqual(hooks.herdr, foreign.herdr);
+  assert.deepEqual(hooks["oh-my-experience"].PreInvocation, [setup.hooks[0].hook]);
+  json(run(["init", ...options]));
+  assert.deepEqual(config(), hooks);
+  assert.equal(json(run(["hook", "status", ...options])).matchesExpectedCommand, true);
+
+  const invocation = {
+    hookEventName: "PreInvocation",
+    lastUserInput: "Improve the OME experience for users; refactor retrieval with cohesive architecture and a root-cause fix.",
+    transcriptPath: "/tmp/antigravity-cli/private-transcript.json",
+    conversationId: "agy-test-conversation",
+    cwd: root,
+  };
+  const output = json(run(["hook", "run", ...options], { input: JSON.stringify(invocation) }));
+  assert.match(output.injectSteps[0].systemMessage.systemMessage, /starter-code-kiss-root-cause/);
+  assert.equal(output.hookSpecificOutput, undefined);
+  assert.deepEqual(json(run(["hook", "run", ...options], {
+    input: JSON.stringify({ ...invocation, invocationNum: 1 }),
+  })), {});
+  assert.deepEqual(json(run(["hook", "run", ...options], {
+    input: JSON.stringify({ ...invocation, transcriptPath: "/tmp/antigravity-ide/private-transcript.json" }),
+  })), {});
+  const events = fs.readFileSync(path.join(dataDir, "events.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  const recorded = events.filter((event) => event.kind === "hook");
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].provider, "agy");
+  assert.equal(recorded[0].sessionId, invocation.conversationId);
+  assert.equal(recorded[0].rawPrompt, undefined);
+  assert.equal(json(run(["uninstall", ...options])).hooks[0].uninstalled, true);
+  assert.deepEqual(config(), foreign);
 });
 
 test("unknown hook provider fails closed instead of installing Codex", () => {

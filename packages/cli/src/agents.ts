@@ -7,8 +7,9 @@ import { hookPlan as codexHookPlan, hookStatus as codexHookStatus, installHook a
 import { claudeHookPlan, claudeHookStatus, installClaudeHook, uninstallClaudeHook } from "../../adapters/agents/claude/src/hook-install.js";
 import { cursorHookPlan, cursorHookStatus, installCursorHook, uninstallCursorHook } from "../../adapters/agents/cursor/src/hook-install.js";
 import { ompHookPlan, ompHookStatus, installOmpHook, uninstallOmpHook, resolveOmpHome } from "../../adapters/agents/omp/src/hook-install.js";
+import { agyHookPlan, agyHookStatus, installAgyHook, uninstallAgyHook, resolveAgyHome } from "../../adapters/agents/agy/src/hook-install.js";
 type ParsedArgs = { flags: Record<string, any>; positionals: string[] };
-export const HOOK_PROVIDERS = ["codex", "claude", "cursor", "omp"] as const;
+export const HOOK_PROVIDERS = ["codex", "claude", "cursor", "omp", "agy"] as const;
 export type HookProvider = typeof HOOK_PROVIDERS[number];
 
 export function planInitHooks(dataDir: string, args: ParsedArgs, dryRun: boolean) {
@@ -47,12 +48,14 @@ export function hookInstallOptions(dataDir: string, args: ParsedArgs) {
     claudeHome: args.flags["claude-home"] ? path.resolve(args.flags["claude-home"]) : undefined,
     cursorHome: args.flags["cursor-home"] ? path.resolve(args.flags["cursor-home"]) : undefined,
     ompHome: ompHome(args),
+    agyHome: agyHome(args),
     bin: args.flags.bin || "ome",
     dataDir,
   };
 }
 
 export function hookAdapter(provider: string) {
+  if (provider === "agy") return { plan: agyHookPlan, install: installAgyHook, uninstall: uninstallAgyHook, status: agyHookStatus };
   if (provider === "omp") return { plan: ompHookPlan, install: installOmpHook, uninstall: uninstallOmpHook, status: ompHookStatus };
   if (provider === "claude") {
     return { plan: claudeHookPlan, install: installClaudeHook, uninstall: uninstallClaudeHook, status: claudeHookStatus };
@@ -75,6 +78,7 @@ type SkillOptions = {
   claudeHome?: string;
   cursorHome?: string;
   ompHome?: string;
+  agyHome?: string;
   dryRun?: boolean;
   force?: boolean;
 };
@@ -87,6 +91,7 @@ export function planInitSkills(args: ParsedArgs, dryRun: boolean) {
     claudeHome: claudeHome(args),
     cursorHome: cursorHome(args),
     ompHome: ompHome(args),
+    agyHome: agyHome(args),
     dryRun,
   }));
 }
@@ -120,6 +125,7 @@ export function installInitSkills(args: ParsedArgs) {
     claudeHome: claudeHome(args),
     cursorHome: cursorHome(args),
     ompHome: ompHome(args),
+    agyHome: agyHome(args),
     dryRun: false,
     force: Boolean(args.flags.force),
   }));
@@ -193,7 +199,12 @@ export function ompHome(args: ParsedArgs) {
   return args.flags["omp-home"] === undefined ? undefined : resolveOmpHome(args.flags["omp-home"]);
 }
 
+export function agyHome(args: ParsedArgs) {
+  return args.flags["agy-home"] ? path.resolve(args.flags["agy-home"]) : resolveAgyHome();
+}
+
 function skillRoot(provider: string, options: SkillOptions = {}) {
+  if (provider === "agy") return path.join(options.agyHome || resolveAgyHome(), "antigravity-cli");
   if (provider === "omp") return resolveOmpHome(options.ompHome);
   if (provider === "claude") return options.claudeHome || path.join(os.homedir(), ".claude");
   if (provider === "cursor") return options.cursorHome || cursorHome({ flags: {}, positionals: [] });
@@ -219,5 +230,6 @@ export function providerName(value: unknown): string {
   if (provider === "claude") return "Claude";
   if (provider === "cursor") return "Cursor";
   if (provider === "omp") return "OMP";
+  if (provider === "agy") return "Antigravity CLI";
   return String(value || "hook");
 }

@@ -44,14 +44,18 @@ import {
 import { recallCardEntriesDetailed } from "../../core/src/semantic-embedding.js";
 type HookPayload = Record<string, any>;
 
-export async function runHook({ dataDir = defaultDataDir(), input = null }: { dataDir?: string; input?: HookPayload | null } = {}) {
+export async function runHook({ dataDir = defaultDataDir(), input = null, provider }: {
+  dataDir?: string;
+  input?: HookPayload | null;
+  provider?: "agy";
+} = {}) {
   const started = Date.now();
   let payload = input;
   let rawPrompt = "";
   let saveRawPrompt = false;
   try {
     if (!payload) payload = JSON.parse(await readStdin());
-    const normalized = normalizeHookPayload(payload || {});
+    const normalized = normalizeHookPayload(provider === "agy" ? normalizeAgyPayload(payload) : payload || {});
     const prompt = normalized.prompt || "";
     rawPrompt = prompt;
     if (!prompt) return successOutput("");
@@ -327,6 +331,19 @@ export function normalizeHookPayload(payload: HookPayload = {}) {
   };
 }
 
+function normalizeAgyPayload(payload: HookPayload | null) {
+  const message = payload?.lastUserInput;
+  const transcript = payload?.transcriptPath;
+  if (payload?.hookEventName !== "PreInvocation" || (payload.invocationNum ?? 0) !== 0 || typeof message !== "string") return {};
+  if (typeof transcript !== "string" || !transcript.split(/[\\/]/).includes("antigravity-cli")) return {};
+  return {
+    provider: "agy",
+    prompt: message,
+    session_id: typeof payload.conversationId === "string" ? payload.conversationId : hashText(transcript),
+    cwd: typeof payload.cwd === "string" ? payload.cwd : undefined,
+  };
+}
+
 function sanitizeEnvelope(envelope: TaskEnvelope) {
   return {
     summaryHash: hashText(envelope.summary || ""),
@@ -342,6 +359,7 @@ function sanitizeEnvelope(envelope: TaskEnvelope) {
 
 function successOutput(additionalContext: string, provider?: string, baselineCardCount = 0) {
   if (!additionalContext) return {};
+  if (provider === "agy") return { injectSteps: [{ systemMessage: { systemMessage: additionalContext } }] };
   return {
     ...(baselineCardCount > 0 && provider === "omp" ? { omeBaselineCardCount: baselineCardCount } : {}),
     ...(baselineCardCount > 0 && provider === "codex" ? { systemMessage: `OME · 已注入 ${baselineCardCount} 张基线卡` } : {}),

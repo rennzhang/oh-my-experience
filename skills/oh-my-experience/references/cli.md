@@ -36,7 +36,7 @@ Rules:
 - CI, pipes, and agent runners skip interaction and use flags/defaults.
 - `--no-hook` initializes or updates the library only; it does not install an agent hook or OME skill.
 - `--reset-config` restores runtime config without deleting experiences, source indexes, or reflect runs.
-- Claude hook setup uses `ome init --provider claude`; Cursor uses `ome init --provider cursor`; OMP uses `ome init --provider omp`; `ome init --provider all` installs Codex, Claude, Cursor, and OMP. Do not ask users to remember a separate hook install command.
+- Select `claude`, `cursor`, `omp`, or `agy` with `ome init --provider <agent>`. `ome init --provider all` connects Codex, Claude, Cursor, OMP, and Antigravity CLI.
 
 Inspect or change `dataDir`:
 
@@ -327,7 +327,7 @@ ome hook run
 Rules:
 
 - Install and uninstall hooks/skills through `ome init` / `ome uninstall`.
-- `ome hook run` is the runtime entrypoint for installed Codex/Claude/Cursor/OMP hooks and must remain available.
+- `ome hook run` is the runtime entrypoint for installed Codex, Claude, Cursor, OMP, and Antigravity CLI hooks.
 - Hook runtime derives project context from the prompt payload and applies card `scope`.
 - If a project library exists, the hook reads project active cards; hook events still write to global `dataDir`.
 - Do not change hooks as a side effect of retrospective work. Retrospectives and setup are separate lifecycle stages.

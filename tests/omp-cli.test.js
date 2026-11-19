@@ -9,7 +9,7 @@ const bin = path.resolve("bin/ome.js");
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ome-omp-cli-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const homes = Object.fromEntries(["codex", "claude", "cursor", "omp"].map(name => [name, path.join(root, name)]));
+  const homes = Object.fromEntries(["codex", "claude", "cursor", "omp", "agy"].map(name => [name, path.join(root, name)]));
   const dataDir = path.join(root, "data");
   const options = ["--data-dir", dataDir, ...Object.entries(homes).flatMap(([name, home]) => [`--${name}-home`, home])];
   function run(args) {
@@ -52,9 +52,9 @@ test("OMP installs idempotently, reports health and uninstalls only its own hook
 
 test("all providers include OMP while selective uninstall preserves other providers and experiences", t => {
   const f = fixture(t), installed = f.run(["init", "--provider", "all", "--yes"]);
-  assert.deepEqual(installed.hooks.map(x => x.provider), ["codex", "claude", "cursor", "omp"]);
+  assert.deepEqual(installed.hooks.map(x => x.provider), ["codex", "claude", "cursor", "omp", "agy"]);
   f.run(["uninstall", "--provider", "omp"]);
-  for (const name of ["codex", "claude", "cursor"]) assert.equal(f.run(["hook", "status", "--provider", name]).installed, true);
+  for (const name of ["codex", "claude", "cursor", "agy"]) assert.equal(f.run(["hook", "status", "--provider", name]).installed, true);
   assert.equal(f.run(["hook", "status", "--provider", "omp"]).installed, false);
 });
 

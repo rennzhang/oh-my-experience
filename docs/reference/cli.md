@@ -40,6 +40,7 @@ ome init --provider claude
 ome init --provider all
 ome init --provider cursor
 ome init --provider omp
+ome init --provider agy
 ome init --no-hook
 ome init --reset-config
 ```
@@ -55,6 +56,12 @@ its installation target for init, hook status, doctor, and uninstall;
 `--provider all` includes OMP. See [OMP setup](../guides/setup.md#omp-ohmypi)
 for profile and environment-based directory resolution. This adds OMP hooks,
 not an OMP session-history scanner.
+
+Antigravity CLI uses `ome init --provider agy`. OME adds a `PreInvocation`
+hook in `~/.gemini/config/hooks.json` and installs its skill in
+`~/.gemini/antigravity-cli/skills`. Use `ome hook status --provider agy`
+to inspect the hook. `--agy-home <dir>` selects an alternate `.gemini` root
+for setup, status, doctor, and uninstall. `--provider all` includes `agy`.
 
 ## Recall
 
@@ -322,7 +329,7 @@ PATH. Invalid active or draft cards are errors. Invalid archived cards are
 reported as governance warnings because archived cards are history and never
 enter runtime recall.
 
-`ome hook run` is the runtime entrypoint used by installed Codex, Claude, Cursor, and OMP
+`ome hook run` is the runtime entrypoint used by installed Codex, Claude, Cursor, OMP, and Antigravity CLI
 hooks. It is kept public so installed hooks can execute it, but normal setup
 should happen through `ome init`.
 

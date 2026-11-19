@@ -33,6 +33,7 @@ ome init --provider claude
 ome init --provider all
 ome init --provider cursor
 ome init --provider omp
+ome init --provider agy
 ome init --no-hook
 ome init --reset-config
 ```
@@ -45,6 +46,12 @@ OMP 使用 `ome init --provider omp`。初始化、hook status、doctor 和卸�
 `--omp-home <Agent目录>`；`--provider all` 包含 OMP。目录和 profile 规则见
 [OMP 配置](../guides/setup.md#omp-ohmypi)。此支持针对 OMP hook，
 不表示新增了 OMP 历史会话扫描器。
+
+Antigravity CLI 用 `ome init --provider agy` 接入。OME 会在
+`~/.gemini/config/hooks.json` 添加 `PreInvocation` hook，并将 skill 安装到
+`~/.gemini/antigravity-cli/skills`。用 `ome hook status --provider agy` 查看状态。
+初始化、状态检查、诊断和卸载均支持 `--agy-home <目录>` 来指定 `.gemini` 根目录。
+`--provider all` 包含 `agy`。
 
 ## 召回
 
@@ -212,7 +219,7 @@ which -a ome
 
 `ome doctor` 检查 dataDir 可写性、配置 schema、卡片生命周期完整性、active 索引一致性、reflect 状态、hook 状态、事件 JSONL、包运行时要求，以及 PATH 中冲突的 `ome` 二进制。无效 active 或 draft 卡是错误；无效 archived 卡只作为治理 warning 暴露，因为 archived 只是历史，不会进入运行时召回。
 
-`ome hook run` 是已安装 Codex、Claude、Cursor 和 OMP hook 使用的 runtime 入口。它保留为公开命令是为了让 hook 能执行；普通设置应通过 `ome init` 完成。
+`ome hook run` 是已安装 Codex、Claude、Cursor、OMP 和 Antigravity CLI hook 使用的 runtime 入口。日常通过 `ome init` 配置。
 
 ## 配置
 

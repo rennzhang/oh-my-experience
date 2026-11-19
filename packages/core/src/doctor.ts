@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ompHookStatus } from "../../adapters/agents/omp/src/hook-install.js";
+import { agyHookStatus, resolveAgyHome } from "../../adapters/agents/agy/src/hook-install.js";
 import { inspectCards, listCards, rebuildCardIndex, type CardIndex } from "./cards.js";
 import { ConfigSchema, type Config } from "./schema.js";
 import { validateSignalIds } from "./signal-registry.js";
@@ -16,7 +17,7 @@ import {
 import { resolveLibraryStack } from "./library-stack.js";
 import { unknownOperationPhases } from "./operation-phases.js";
 
-type DoctorOptions = { codexHome?: string; claudeHome?: string; cursorHome?: string; ompHome?: string; projectRoot?: string | null };
+type DoctorOptions = { codexHome?: string; claudeHome?: string; cursorHome?: string; ompHome?: string; agyHome?: string; projectRoot?: string | null };
 type HookHomes = Required<Omit<DoctorOptions, "ompHome" | "projectRoot">> & Pick<DoctorOptions, "ompHome">;
 type HookFileFormat = "nested-user-prompt-submit" | "flat-before-submit-prompt";
 type HookEntry = { hooks?: Array<{ command?: string }>; command?: string };
@@ -26,6 +27,7 @@ export function runDoctor(dataDir: string, {
   claudeHome = path.join(os.homedir(), ".claude"),
   cursorHome = process.env.CURSOR_HOME || path.join(os.homedir(), ".cursor"),
   ompHome,
+  agyHome = resolveAgyHome(),
   projectRoot = null,
 }: DoctorOptions = {}) {
   const errors: string[] = [];
@@ -45,7 +47,7 @@ export function runDoctor(dataDir: string, {
   checkJsonl(l.events, "events", warnings);
   const config = checkConfig(dataDir, errors, warnings);
   checkBaseline(config, cardInspection.cards, warnings, { dataDir, projectRoot });
-  checkHook(config, { codexHome, claudeHome, cursorHome, ompHome }, dataDir, errors, warnings);
+  checkHook(config, { codexHome, claudeHome, cursorHome, ompHome, agyHome }, dataDir, errors, warnings);
   checkPackage(errors, warnings);
   return {
     ok: errors.length === 0,
@@ -246,7 +248,7 @@ function checkConfig(dataDir: string, errors: string[], warnings: string[]): Con
   return config;
 }
 
-function checkHook(config: Config | null, { codexHome, claudeHome, cursorHome, ompHome }: HookHomes, dataDir: string, errors: string[], warnings: string[]): void {
+function checkHook(config: Config | null, { codexHome, claudeHome, cursorHome, ompHome, agyHome }: HookHomes, dataDir: string, errors: string[], warnings: string[]): void {
   const codexEnabled = config?.hooks?.providers?.codex?.enabled;
   if (codexEnabled) {
     checkProviderHook("Codex", path.join(codexHome, "hooks.json"), "nested-user-prompt-submit", errors);
@@ -258,6 +260,14 @@ function checkHook(config: Config | null, { codexHome, claudeHome, cursorHome, o
     checkProviderHook("Cursor", path.join(cursorHome, "hooks.json"), "flat-before-submit-prompt", errors);
   }
   if (config?.hooks?.providers?.omp?.enabled) checkOmpHook(ompHome, dataDir, errors);
+  if (config?.hooks?.providers?.agy?.enabled) {
+    try {
+      const status = agyHookStatus({ agyHome, dataDir });
+      if (!status.installed) errors.push(`Antigravity CLI hook enabled but its OME command is missing or invalid: ${status.target}`);
+    } catch (error) {
+      errors.push(`Antigravity CLI hook inspection failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   checkDuplicateCursorClaudeHooks(cursorHome, claudeHome, warnings);
 }
 

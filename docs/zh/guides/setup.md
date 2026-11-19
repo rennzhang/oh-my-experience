@@ -83,10 +83,11 @@ ome hook status --provider codex     # 查看当前 hook 状态
 ome init --provider claude            # 追加 Claude hook 和 skill
 ome init --provider cursor            # 追加 Cursor hook 和 skill
 ome init --provider omp               # 追加 OMP 扩展和 skill
-ome init --provider all               # 安装 Codex、Claude、Cursor 和 OMP
+ome init --provider agy               # 安装 Antigravity CLI hook 和 skill
+ome init --provider all               # 接入所有支持的 agent
 ```
 
-交互式 `ome init` 会让你选择 `codex`、`claude`、`cursor`、`omp`、`all` 或 `none`。Codex 是当前验证
+交互式 `ome init` 会让你选择 `codex`、`claude`、`cursor`、`omp`、`agy`、`all` 或 `none`。Codex 是当前验证
 最充分的路径，但 OME 是基于 hook 的召回层，不是 Codex 专用工具。向导会在写入前展示
 写入路径。对每个选中的 Agent，OME 都会安装 prompt-time hook 和内置 skill。
 

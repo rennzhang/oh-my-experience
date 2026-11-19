@@ -1,5 +1,5 @@
 import { packageInfo, packageRoot } from "./package-info.js";
-import { planInitHooks, installInitHooks, selectedProviders, hookInstallOptions, hookAdapter, planInitSkills, planSkill, installInitSkills, uninstallSkill, codexHome, claudeHome, cursorHome, recordHookConfig, providerName, ompHome, OME_SKILL_MARKER, HOOK_PROVIDERS, type HookProvider } from "./agents.js";
+import { planInitHooks, installInitHooks, selectedProviders, hookInstallOptions, hookAdapter, planInitSkills, planSkill, installInitSkills, uninstallSkill, codexHome, claudeHome, cursorHome, recordHookConfig, providerName, ompHome, agyHome, OME_SKILL_MARKER, HOOK_PROVIDERS, type HookProvider } from "./agents.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -150,6 +150,7 @@ function doctorCommand(dataDir: string, args: ParsedArgs) {
     claudeHome: args.flags["claude-home"] ? path.resolve(args.flags["claude-home"]) : undefined,
     cursorHome: args.flags["cursor-home"] ? path.resolve(args.flags["cursor-home"]) : process.env.CURSOR_HOME,
     ompHome: ompHome(args),
+    agyHome: agyHome(args),
     projectRoot: detectProjectContext(args.flags.cwd ? path.resolve(args.flags.cwd) : process.cwd()).root,
   };
   if (!args.flags["repair-index"]) return print(withLocalDiagnostics(runDoctor(dataDir, options), args), args);
@@ -239,6 +240,7 @@ function inspectAgentSkillsHealth(args: ParsedArgs, dataDir: string) {
     claudeHome: claudeHome(args),
     cursorHome: cursorHome(args),
     ompHome: ompHome(args),
+    agyHome: agyHome(args),
     dryRun: true,
   })));
 }
@@ -382,6 +384,7 @@ function validateInitFlags(args: ParsedArgs) {
     "codex-home",
     "cursor-home",
     "omp-home",
+    "agy-home",
     "data-dir",
     "dataDir",
     "dry-run",
@@ -538,6 +541,7 @@ function normalizeHookChoice(value: string) {
   if (["claude", "cloud"].includes(normalized)) return "claude";
   if (normalized === "cursor") return "cursor";
   if (normalized === "omp") return "omp";
+  if (normalized === "agy") return "agy";
   if (["all", "both", "codex+claude", "codex,claude"].includes(normalized)) return "all";
   if (["none", "skip", "no", "off"].includes(normalized)) return "none";
   return "";
@@ -832,9 +836,9 @@ function initCopy() {
     dataDirDescription: "Stores experiences, retrospectives, indexes, and events in a local OME directory. You can move it later with config preview/set.",
     pathPlaceholder: "Default path:",
     agentStepPrompt: "Which agents should OME connect?",
-    agentStepDescription: "OME recalls experience through prompt-time hooks. Codex is the best-tested path today; Claude, Cursor, and OMP use the same hook runtime. Choose codex, claude, cursor, omp, all, or none.",
-    agentChoiceHelp: "Choices: codex, claude, cursor, omp, all, none. Press Enter for codex.",
-    invalidAgentChoice: "Enter codex, claude, cursor, omp, all, or none.",
+    agentStepDescription: "OME recalls experience through prompt-time hooks. Codex is the best-tested path today. Claude, Cursor, OMP, and Antigravity CLI share the recall runtime.",
+    agentChoiceHelp: "Choices: codex, claude, cursor, omp, agy, all, none. Press Enter for codex.",
+    invalidAgentChoice: "Enter codex, claude, cursor, omp, agy, all, or none.",
     confirmPrompt: "Continue?",
     confirmDescription: "OME will save this library path, install the selected recall hooks and skills, and add built-in starter lessons.",
     cancelled: "Cancelled. Nothing was written.",
@@ -1491,19 +1495,10 @@ async function evalCommand(dataDir: string, subcommand: string | undefined, args
 }
 
 async function hookCommand(dataDir: string, subcommand: string | undefined, args: ParsedArgs) {
-  if (subcommand === "run") return print(await runHook({ dataDir }), args);
   const provider = String(args.flags.provider || "codex").toLowerCase();
-  const options = {
-    dryRun: Boolean(args.flags["dry-run"]),
-    codexHome: args.flags["codex-home"] ? path.resolve(args.flags["codex-home"]) : process.env.CODEX_HOME,
-    claudeHome: args.flags["claude-home"] ? path.resolve(args.flags["claude-home"]) : undefined,
-    cursorHome: args.flags["cursor-home"] ? path.resolve(args.flags["cursor-home"]) : process.env.CURSOR_HOME,
-    ompHome: ompHome(args),
-    dataDir,
-    bin: args.flags.bin || "ome",
-  };
+  if (subcommand === "run") return print(await runHook({ dataDir, provider: provider === "agy" ? provider : undefined }), args);
   if (subcommand === "status") {
-    return print(hookAdapter(provider).status(options as any), args);
+    return print(hookAdapter(provider).status(hookInstallOptions(dataDir, args) as any), args);
   }
   throw new Error("usage: ome hook run|status");
 }
@@ -1528,6 +1523,7 @@ function uninstallCommand(dataDir: string, args: ParsedArgs) {
       claudeHome: claudeHome(args),
       cursorHome: cursorHome(args),
       ompHome: ompHome(args),
+      agyHome: agyHome(args),
       dryRun: Boolean(args.flags["dry-run"]),
       force: Boolean(args.flags.force),
     }));
@@ -2172,8 +2168,8 @@ Common path:
   ome uninstall                    remove selected recall hooks and skills, keep library by default
 
 Core commands:
-  ome init [--interactive] [--yes|-y] [--data-dir <path>] [--provider codex|claude|cursor|omp|all] [--no-hook] [--reset-config]
-  ome uninstall [--provider codex|claude|cursor|omp|all] [--delete-library --yes]
+  ome init [--interactive] [--yes|-y] [--data-dir <path>] [--provider codex|claude|cursor|omp|agy|all] [--no-hook] [--reset-config]
+  ome uninstall [--provider codex|claude|cursor|omp|agy|all] [--delete-library --yes]
   ome version | ome -v
   ome config get|preview|set
   ome semantic install|status|index [--cwd <path>] [--json]

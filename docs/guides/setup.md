@@ -88,10 +88,11 @@ ome hook status --provider codex     # Check current hook state
 ome init --provider claude            # Add Claude hook and skill
 ome init --provider cursor            # Add Cursor hook and skill
 ome init --provider omp               # Add OMP extension and skill
-ome init --provider all               # Install Codex, Claude, Cursor, and OMP
+ome init --provider agy               # Install Antigravity CLI hook and skill
+ome init --provider all               # Connect all supported agents
 ```
 
-Interactive `ome init` lets you choose `codex`, `claude`, `cursor`, `omp`, `all`, or `none`.
+Interactive `ome init` lets you choose `codex`, `claude`, `cursor`, `omp`, `agy`, `all`, or `none`.
 Codex is the best-tested path today, but OME is a hook-based recall layer, not
 a Codex-only tool. For each selected agent, OME installs the prompt-time hook
 and bundled skill. The wizard shows paths before writing.

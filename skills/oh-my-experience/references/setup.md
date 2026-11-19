@@ -40,8 +40,9 @@ on a real task.
 - `ome init --reset-config` restores runtime config defaults without deleting cards, sessions, retrospective runs, or other experience assets.
 - `ome init --no-hook` initializes or updates the library only. It does not install agent hooks or bundled skills.
 - Keep setup simple: data directory, supported agent choice, confirmation, then one completion view with the first task and optional suggestions.
-- Interactive `ome init` asks users which supported agents to connect (`codex`, `claude`, `cursor`, `omp`, `all`, or `none`). Codex can remain the default because it is the best-tested path, but the product must not describe OME as Codex-only.
+- Interactive `ome init` asks users which supported agents to connect (`codex`, `claude`, `cursor`, `omp`, `agy`, `all`, or `none`). Codex is the default and the best-tested path.
 - For each selected agent, install both the prompt-time hook and the bundled OME skill. `codex` writes `~/.codex/hooks.json` plus `~/.codex/skills/oh-my-experience`; `claude` writes `~/.claude/settings.json` plus `~/.claude/skills/oh-my-experience`; `cursor` writes `~/.cursor/hooks.json` plus `~/.cursor/skills/oh-my-experience`. `omp` writes `extensions/ome-recall.ts` and `skills/oh-my-experience` under the resolved OMP agent directory; see OMP below.
+- `agy` installs a `PreInvocation` hook in `~/.gemini/config/hooks.json` and the OME skill under `~/.gemini/antigravity-cli/skills`. Inspect with `ome hook status --provider agy`. Use `--agy-home` to select an alternate `.gemini` root.
 - Spool belongs in the same setup flow, not as a post-completion step. If Spool CLI is detected, ask whether to enable it as a source before confirmation. If Spool CLI is not detected, show a short install-later note in the completion view and do not prompt to install it.
 - Never install Spool during first setup. `ome init -y`, JSON, dry-run, and other non-interactive setup paths must not prompt for or install Spool.
 - Do not expose removed language or project-level install options.

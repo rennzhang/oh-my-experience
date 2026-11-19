@@ -65,6 +65,7 @@ export function createDefaultConfig(dataDir: string): Config {
         claude: { enabled: false },
         cursor: { enabled: false },
         omp: { enabled: false },
+        agy: { enabled: false },
       },
     },
     codex: {

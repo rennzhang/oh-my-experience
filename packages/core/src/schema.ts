@@ -101,6 +101,9 @@ export const ConfigSchema = z.object({
       omp: z.object({
         enabled: z.boolean().default(false),
       }).default({}),
+      agy: z.object({
+        enabled: z.boolean().default(false),
+      }).default({}),
     }).default({}),
   }).default({}),
   codex: z.object({
