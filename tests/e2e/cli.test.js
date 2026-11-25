@@ -1511,6 +1511,15 @@ test("agy installs its own PreInvocation hook and recalls only the first model i
   const output = json(run(["hook", "run", ...options], { input: JSON.stringify(invocation) }));
   assert.match(output.injectSteps[0].systemMessage.systemMessage, /starter-code-kiss-root-cause/);
   assert.equal(output.hookSpecificOutput, undefined);
+  const acpOutput = json(run(["hook", "run", ...options], {
+    input: JSON.stringify({
+      ...invocation,
+      transcriptPath: "/tmp/antigravity-acp/brain/acp-conv/transcript.jsonl",
+      conversationId: "agy-acp-test-conversation",
+    }),
+  }));
+  assert.match(acpOutput.injectSteps[0].systemMessage.systemMessage, /starter-code-kiss-root-cause/);
+  assert.equal(acpOutput.hookSpecificOutput, undefined);
   assert.deepEqual(json(run(["hook", "run", ...options], {
     input: JSON.stringify({ ...invocation, invocationNum: 1 }),
   })), {});
@@ -1519,9 +1528,11 @@ test("agy installs its own PreInvocation hook and recalls only the first model i
   })), {});
   const events = fs.readFileSync(path.join(dataDir, "events.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
   const recorded = events.filter((event) => event.kind === "hook");
-  assert.equal(recorded.length, 1);
+  assert.equal(recorded.length, 2);
   assert.equal(recorded[0].provider, "agy");
   assert.equal(recorded[0].sessionId, invocation.conversationId);
+  assert.equal(recorded[1].provider, "agy");
+  assert.equal(recorded[1].sessionId, "agy-acp-test-conversation");
   assert.equal(recorded[0].rawPrompt, undefined);
   assert.equal(json(run(["uninstall", ...options])).hooks[0].uninstalled, true);
   assert.deepEqual(config(), foreign);

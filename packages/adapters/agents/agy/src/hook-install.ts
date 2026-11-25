@@ -3,12 +3,37 @@ import os from "node:os";
 import path from "node:path";
 import { readJson, withLock, writeJsonAtomic } from "../../../../core/src/storage.js";
 
-type HookOptions = { agyHome?: string; bin?: string; dataDir?: string | null; dryRun?: boolean };
+type HookOptions = { agyHome?: string; t3Home?: string | null; bin?: string; dataDir?: string | null; dryRun?: boolean };
 type HookConfig = Record<string, unknown>;
 const hookGroup = "oh-my-experience";
 
 export function resolveAgyHome(): string {
   return path.join(os.homedir(), ".gemini");
+}
+
+export function resolveT3Home(): string {
+  return path.join(os.homedir(), ".t3");
+}
+
+export function discoverT3AgyProfiles(t3Home: string | null = resolveT3Home()): string[] {
+  if (!t3Home) return [];
+  const root = path.join(t3Home, "userdata", "providers", "antigravity");
+  if (!fs.existsSync(root)) return [];
+  try {
+    return fs.readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .map((entry) => path.join(root, entry.name))
+      .filter((dir) => fs.existsSync(path.join(dir, "config")) || fs.existsSync(path.join(dir, "antigravity-acp")))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+function targetProfiles(options: HookOptions): string[] {
+  if (options.t3Home !== undefined) return discoverT3AgyProfiles(options.t3Home);
+  if (options.agyHome !== undefined && path.resolve(options.agyHome) !== path.resolve(resolveAgyHome())) return [];
+  return discoverT3AgyProfiles(resolveT3Home());
 }
 
 export function agyHookPlan({ agyHome = resolveAgyHome(), bin = "ome", dataDir }: HookOptions = {}) {
@@ -45,26 +70,39 @@ export function uninstallAgyHook(options: HookOptions = {}) {
   return updateHook(options, false);
 }
 
+function updateSingleTarget(target: string, hook: { type: string; command: string; timeout: number }, install: boolean) {
+  const configDir = path.dirname(target);
+  return withLock(configDir, "ome-agy-hook", () => {
+    const config = readConfig(target);
+    const group = config[hookGroup];
+    if (group !== undefined && !managedHook(group)) {
+      throw new Error(`Antigravity hook group '${hookGroup}' is not OME-managed: ${target}`);
+    }
+    if (install) {
+      config[hookGroup] = { PreInvocation: [hook] };
+      fs.mkdirSync(configDir, { recursive: true });
+      writeJsonAtomic(target, config);
+    } else if (group !== undefined) {
+      delete config[hookGroup];
+      writeJsonAtomic(target, config);
+    }
+    return { target, installed: install, uninstalled: !install && group !== undefined };
+  });
+}
+
 function updateHook(options: HookOptions, install: boolean) {
   const plan = agyHookPlan(options);
   if (options.dryRun) return { ...agyHookStatus(options), dryRun: true };
-  const configDir = path.dirname(plan.target);
-  return withLock(configDir, "ome-agy-hook", () => {
-    const config = readConfig(plan.target);
-    const group = config[hookGroup];
-    if (group !== undefined && !managedHook(group)) {
-      throw new Error(`Antigravity hook group '${hookGroup}' is not OME-managed: ${plan.target}`);
-    }
-    if (install) {
-      config[hookGroup] = { PreInvocation: [plan.hook] };
-      fs.mkdirSync(configDir, { recursive: true });
-      writeJsonAtomic(plan.target, config);
-    } else if (group !== undefined) {
-      delete config[hookGroup];
-      writeJsonAtomic(plan.target, config);
-    }
-    return { ...plan, installed: install, uninstalled: !install && group !== undefined };
-  });
+  const primary = updateSingleTarget(plan.target, plan.hook, install);
+  const t3Profiles = targetProfiles(options).map((profileRoot) =>
+    updateSingleTarget(path.join(profileRoot, "config", "hooks.json"), plan.hook, install),
+  );
+  return {
+    ...plan,
+    installed: primary.installed,
+    uninstalled: primary.uninstalled,
+    ...(t3Profiles.length ? { t3Profiles } : {}),
+  };
 }
 
 function readConfig(target: string): HookConfig {

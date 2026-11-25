@@ -335,7 +335,8 @@ function normalizeAgyPayload(payload: HookPayload | null) {
   const message = payload?.lastUserInput;
   const transcript = payload?.transcriptPath;
   if (payload?.hookEventName !== "PreInvocation" || (payload.invocationNum ?? 0) !== 0 || typeof message !== "string") return {};
-  if (typeof transcript !== "string" || !transcript.split(/[\\/]/).includes("antigravity-cli")) return {};
+  const segments = typeof transcript === "string" ? transcript.split(/[\\/]/) : [];
+  if (!segments.includes("antigravity-cli") && !segments.includes("antigravity-acp")) return {};
   return {
     provider: "agy",
     prompt: message,
