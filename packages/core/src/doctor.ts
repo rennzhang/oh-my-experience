@@ -3,10 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { ompHookStatus } from "../../adapters/agents/omp/src/hook-install.js";
 import { agyHookStatus, resolveAgyHome } from "../../adapters/agents/agy/src/hook-install.js";
-import { inspectCards, listCards, rebuildCardIndex, type CardIndex } from "./cards.js";
+import { inspectCards, listCards, rebuildCardIndexLocked, type CardIndex } from "./cards.js";
 import { ConfigSchema, type Config } from "./schema.js";
 import { validateSignalIds } from "./signal-registry.js";
-import { defaultDataDir, layout, readJson } from "./storage.js";
+import { defaultDataDir, layout, readJson, withLock } from "./storage.js";
 import { validateTriggerSignalContract, type TriggerSignalContractViolation } from "./trigger-signal-contract.js";
 import {
   baselineBudgetWarnings,
@@ -64,7 +64,7 @@ export function runDoctor(dataDir: string, {
 }
 
 export function repairIndex(dataDir: string) {
-  return rebuildCardIndex(dataDir);
+  return withLock(dataDir, "cards", () => rebuildCardIndexLocked(dataDir));
 }
 
 function checkDir(dir: string, label: string, errors: string[]): void {
@@ -186,7 +186,8 @@ function checkBaseline(
   if (projectRoot) {
     // Evaluate the whole stack in delivery order: a project card overrides the
     // global card with the same id, and both share the total budget.
-    warnings.push(...baselineStackWarnings(resolveLibraryStack(dataDir, projectRoot).libraries, options));
+    const stack = resolveLibraryStack(dataDir, projectRoot);
+    warnings.push(...baselineStackWarnings(stack.libraries, options, stack.projectContext));
     return;
   }
   warnings.push(...baselineBudgetWarnings(cards, options));

@@ -120,9 +120,7 @@ test("the low-confidence menu is opt-in and appears only when matching is weak",
   });
   const weakContext = weak.hookSpecificOutput?.additionalContext || "";
   assert.match(weakContext, /# OME 低置信召回目录/);
-  assert.match(weakContext, /- \[测试 · 未标注\] Card menu-card \(menu-card\)/);
-  assert.match(weakContext, /描述：Use this when the menu test runs\./);
-  assert.match(weakContext, /menu-card/);
+  assert.match(weakContext, /^- Card menu-card · Use this when the menu test runs\. \(menu-card\)$/m);
   const weakEvent = lastHookEvent(dataDir);
   assert.equal(weakEvent.menu.injected, true);
   assert.equal(weakEvent.menu.reason, "low-confidence");
@@ -134,11 +132,11 @@ test("the low-confidence menu is opt-in and appears only when matching is weak",
   });
   const strongContext = strong.hookSpecificOutput?.additionalContext || "";
   assert.match(strongContext, /# OME 命中的经验卡/);
-  assert.doesNotMatch(strongContext, /# OME Card Index/);
+  assert.doesNotMatch(strongContext, /# OME 低置信召回目录/);
   assert.equal(lastHookEvent(dataDir).menu.injected, false);
 });
 
-test("the menu keeps phase and domain matches but excludes hard-gate rejects", async () => {
+test("the menu requires relevant evidence or domain overlap and excludes hard-gate rejects", async () => {
   const dataDir = tmpDir("menu-relevance");
   initializeDataDir({ dataDir });
   removeStarterCards(dataDir);
@@ -166,7 +164,8 @@ test("the menu keeps phase and domain matches but excludes hard-gate rejects", a
     dataDir,
     input: { prompt: "帮我修改这段代码", session_id: "menu-phase" },
   });
-  assert.match(phase.hookSpecificOutput?.additionalContext || "", /phase-card/);
+  assert.deepEqual(phase, {});
+  assert.equal(lastHookEvent(dataDir).menu.reason, "empty");
 
   const domain = await runHook({
     dataDir,
@@ -182,19 +181,20 @@ test("the menu keeps phase and domain matches but excludes hard-gate rejects", a
   assert.equal(lastHookEvent(dataDir).menu.reason, "empty");
 });
 
-test("the menu truncates a description instead of dropping a relevant card", async () => {
+test("the menu keeps one line per card and counts the heading in its budget", async () => {
   const dataDir = tmpDir("menu-truncate");
   initializeDataDir({ dataDir });
   removeStarterCards(dataDir);
   writeCard(dataDir, card("truncate-card", {
-    summary: "A".repeat(200),
+    summary: `When working\n\nwith ${"A".repeat(200)}`,
   }));
+  const maxChars = 130;
   const config = loadConfig(dataDir);
   saveConfig(dataDir, {
     ...config,
     retrieval: {
       ...config.retrieval,
-      menu: { ...config.retrieval.menu, enabled: true, maxCards: 16, maxChars: 120 },
+      menu: { ...config.retrieval.menu, enabled: true, maxCards: 16, maxChars },
     },
   });
 
@@ -203,7 +203,51 @@ test("the menu truncates a description instead of dropping a relevant card", asy
     input: { prompt: "测试", session_id: "menu-truncate" },
   });
   const context = output.hookSpecificOutput?.additionalContext || "";
-  assert.match(context, /- \[测试 · 未标注\] Card truncate-card \(truncate-card\)/);
-  assert.match(context, /…/);
-  assert.equal(lastHookEvent(dataDir).menu.cardIds.includes("truncate-card"), true);
+  assert.match(context, /^- Card truncate-card · When working with A+… \(truncate-card\)$/m);
+  assert.equal(context.split("\n").filter(Boolean).length, 3);
+  assert.equal(context.match(/ome experience show/g).length, 1);
+  const event = lastHookEvent(dataDir);
+  assert.deepEqual(event.menu.cardIds, ["truncate-card"]);
+  assert.equal(event.menu.chars, context.length);
+  assert.equal(context.length, maxChars);
+
+  saveConfig(dataDir, {
+    ...config,
+    retrieval: {
+      ...config.retrieval,
+      menu: { ...config.retrieval.menu, enabled: true, maxChars: context.indexOf("\n-") },
+    },
+  });
+  const noRoom = await runHook({ dataDir, input: { prompt: "测试" } });
+  assert.deepEqual(noRoom, {});
+  assert.equal(lastHookEvent(dataDir).menu.chars, 0);
+});
+
+test("the menu skips rendered matches and keeps selected cards that did not fit", async () => {
+  const dataDir = tmpDir("menu-rendered");
+  initializeDataDir({ dataDir });
+  removeStarterCards(dataDir);
+  writeCard(dataDir, card("matched-card", { triggers: ["narrow exact trigger"] }));
+  writeCard(dataDir, card("weak-card", { summary: "A weak category match." }));
+  const config = loadConfig(dataDir);
+  const retrieval = {
+    ...config.retrieval,
+    menu: { ...config.retrieval.menu, enabled: true, scoreMargin: 100 },
+  };
+  saveConfig(dataDir, { ...config, retrieval });
+
+  const input = { prompt: "narrow exact trigger 测试" };
+  const output = await runHook({ dataDir, input });
+  assert.match(output.hookSpecificOutput.additionalContext, /^- Card weak-card · /m);
+  assert.doesNotMatch(output.hookSpecificOutput.additionalContext, /^- Card matched-card · /m);
+  let event = lastHookEvent(dataDir);
+  assert.deepEqual(event.renderedCardIds, ["matched-card"]);
+  assert.deepEqual(event.menu.cardIds, ["weak-card"]);
+
+  saveConfig(dataDir, { ...config, retrieval: { ...retrieval, additionalContextMaxChars: 1 } });
+  await runHook({ dataDir, input });
+  event = lastHookEvent(dataDir);
+  assert.deepEqual(event.selectionStage.selectedCardIds, ["matched-card"]);
+  assert.deepEqual(event.renderedCardIds, []);
+  assert.deepEqual(event.menu.cardIds, ["matched-card", "weak-card"]);
 });

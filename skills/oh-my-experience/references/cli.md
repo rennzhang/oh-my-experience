@@ -68,9 +68,7 @@ OMP target selection is shared by init, hook status, doctor, and uninstall:
 use `--omp-home <agent-directory>` for an explicit path. Otherwise the adapter
 follows OMP's environment/profile resolution; see [setup.md](setup.md#omp-ohmypi).
 OMP's own `--profile` CLI flag is not forwarded to OME; pass `--omp-home`
-explicitly for that case. `--provider all` includes OMP, but source scanners
-retain their own supported-provider lists; hook support does not add an OMP
-history scanner.
+explicitly for that case. `source user-index` and `source sweep` use the same OMP home by default and accept `--omp-sessions <dir>`.
 
 ## Source Scanning
 
@@ -99,7 +97,7 @@ spool show <uuid> --json
 Rules:
 
 - Spool is optional. If it is unavailable, continue with Codex, Claude, or local sources.
-- `source user-index` is the default evidence workbench for deep retrospectives. It builds a temporary user-only index from raw Codex, Claude, and Grok JSONL sources and does not make experience judgments for the agent. The index itself is always ephemeral.
+- `source user-index` builds a temporary user-only index from Codex, Claude, Grok, and OMP JSONL sources. The agent owns evidence judgments.
 - `source user-index build` writes to the system temp directory by default. Pass the returned `indexPath` to `search`, `show`, and `markers`. It writes to a chosen path only when `--out` / `--output` is explicit.
 - `source user-index build` filters provider noise before indexing and reports what it dropped per source: `filtered.toolResults` (tool output stored under the user role), `filtered.subagentRecords`, `filtered.injectedContext` (messages that were only injected wrappers), `filtered.interruptionMarkers` (provider-generated interruption text), and `skippedSessions` (headless and subagent sessions). Read these counts; a source reporting a suspiciously small share of messages belongs in `unavailableSources` or `remainingEvidenceGaps`.
 - `source user-index build` records the covered sessions as pointers in the long-term session catalog, so the next retrospective can resume from a real watermark. Only pointers are written: provider, session id, source path, cwd, timestamps, and message counts, never message text. Pass `--no-record-sources` when the build must leave no trace.
@@ -116,6 +114,7 @@ Rules:
 - When the user gives a session id, do not pass it to `ome reflect start`; read the source record during source audit.
 - `source scan` writes a pointer source index only. It does not save raw summaries by default. After scanning, record actual searched sources in `searchedSources`.
 - `ome source clean` is dry-run by default. Use `ome source clean --yes` only after confirmation to remove historical summaries and materialized residue.
+- Incremental scans use `ome source sweep --provider all --json`. Keep its `batchId` and cite each direct quote with the delivered message ID and content hash. Commit with `ome reflect candidates <run-id> --from-file <file> --sweep-batch <id>` and a complete audit. For a complete audit with zero candidates use `ome source sweep-mark --batch <id> --zero-candidates --audit-file <file>`. A prepared batch can be marked failed using `--error <message>` without advancing the cursor.
 
 ## Reflect Runs
 
@@ -223,6 +222,21 @@ Rules:
 - Keep the lifecycle explicit: `candidate -> draft -> active -> archived`.
 - Retrospectives only create review/candidate material first. Do not directly create active cards.
 - Do not enable a draft before user approval.
+
+## Local Review Workbench
+
+```bash
+ome ui [--port <n>] [--cwd <path>] [--open|--no-open] [--json]
+```
+
+Use the workbench for human review of candidates and drafts, verified evidence
+context, and read-only lexical recall preview. Review actions use the library
+lifecycle above. Merges still use `ome reflect apply`. `--cwd` makes the current
+project library available when initialized.
+
+The server binds to `127.0.0.1:4587` by default. For automation, use
+`--port 0 --no-open --json`, read the first stdout line for `url` and `port`,
+and stop the process with SIGINT or SIGTERM.
 
 ## Card Inspection And Governance
 

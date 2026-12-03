@@ -2,11 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { readCardFile, updateCard, type CardIndexEntry } from "./cards.js";
 import { readLibraryCards, type ExperienceLibrary, type LibraryStack } from "./library-stack.js";
+import { isApplicable } from "./project-context.js";
 import {
   DEFAULT_BASELINE_MAX_CHARS,
   DEFAULT_BASELINE_REFRESH_TURNS,
   DEFAULT_BASELINE_SET_MAX_CHARS,
 } from "./retrieval-contract.js";
+import type { ProjectContext } from "./schema.js";
 import { hashText, layout, nowIso, readJson, withLock, writeJsonAtomic } from "./storage.js";
 
 export interface BaselineOptions {
@@ -64,7 +66,7 @@ export function baselineOptionsFromConfig(retrieval: { baseline?: Partial<Baseli
 // re-reads indexes or duplicates library warnings. Order is project -> global
 // -> id, and a project card wins over a global card with the same id.
 export function readBaselineCards(stack: LibraryStack, entries: CardIndexEntry[]): BaselineCard[] {
-  return resolveBaselineMembers(entries, (message) => stack.warnings.push(message));
+  return resolveBaselineMembers(entries, stack.projectContext, (message) => stack.warnings.push(message));
 }
 
 interface BaselineCandidate {
@@ -73,10 +75,11 @@ interface BaselineCandidate {
 }
 
 // One id resolves once: project priority, then the first candidate that is
-// actually deliverable. An inactive or recall-off project card falls back to the
-// global card instead of silently dropping the reminder.
+// actually deliverable. A project card can fall back to an applicable global
+// card when it is inactive, recall-off, or out of scope.
 function resolveBaselineMembers(
   entries: CardIndexEntry[],
+  projectContext: ProjectContext | null,
   onReadError?: (message: string) => void,
 ): BaselineCard[] {
   const groups = new Map<string, BaselineCandidate[]>();
@@ -96,7 +99,7 @@ function resolveBaselineMembers(
         : candidate.entry.path;
       try {
         const card = readCardFile(file);
-        if (card.status !== "active" || card.recallPolicy === "off") continue;
+        if (card.status !== "active" || card.recallPolicy === "off" || !isApplicable(card, projectContext)) continue;
         cards.push({
           id: card.id,
           title: card.title,
@@ -138,9 +141,13 @@ export function baselineBudgetWarnings(
 
 // Doctor-level check for one resolved library stack: the same membership and
 // render order as delivery, so a warning always matches an actual omission.
-export function baselineStackWarnings(libraries: ExperienceLibrary[], options: BaselineOptions): string[] {
+export function baselineStackWarnings(
+  libraries: ExperienceLibrary[],
+  options: BaselineOptions,
+  projectContext: ProjectContext | null = null,
+): string[] {
   const entries = libraries.filter((library) => library.readable).flatMap((library) => readLibraryCards(library));
-  return baselineWarningMessages(resolveBaselineMembers(entries), options);
+  return baselineWarningMessages(resolveBaselineMembers(entries, projectContext), options);
 }
 
 function baselineWarningMessages(members: BaselineCard[], options: BaselineOptions): string[] {
@@ -346,11 +353,12 @@ export function setBaselineFlag(dataDir: string, id: string, value: boolean): { 
 export function baselineStatus(
   libraries: ExperienceLibrary[],
   options: BaselineOptions,
+  projectContext: ProjectContext | null = null,
 ) {
   // Budget accounting must use the same membership rules as delivery, otherwise
   // a recall-off card or a duplicated id reports a budget that never exists.
   const entries = libraries.filter((library) => library.readable).flatMap((library) => readLibraryCards(library));
-  const members = resolveBaselineMembers(entries);
+  const members = resolveBaselineMembers(entries, projectContext);
   const rows = members.map((card) => ({
     id: card.id,
     title: card.title,

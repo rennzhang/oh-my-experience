@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import {
   DEFAULT_CATEGORY,
   RetrospectiveAuditSchema,
@@ -9,9 +10,10 @@ import {
   type RetrospectiveCandidate,
   type RetrospectiveDecision,
 } from "./schema.js";
-import type { ExperienceCard } from "./schema.js";
 import { normalizeOperationPhases } from "./operation-phases.js";
-import { cardPath, createDraftFromCandidate, readCardFile, writeCard } from "./cards.js";
+import { assertNoActiveWritingBatchForRunLocked, commitSweepCandidatesLocked, conflict } from "./sweep.js";
+import { verifyCandidateSourceAnchors, type UserMessageIndex } from "./user-index.js";
+import { resolveLatestCandidateDecisions } from "./retrospective-actions.js";
 import { inferCategory, normalizeCategory } from "./categories.js";
 import {
   appendJsonl,
@@ -20,7 +22,6 @@ import {
   nowIso,
   operationLog,
   readJson,
-  readJsonl,
   slugify,
   withLock,
   writeJsonAtomic,
@@ -28,10 +29,13 @@ import {
 } from "./storage.js";
 
 type JsonRecord = Record<string, any>;
-type WriteCandidatesOptions = {
+export type WriteCandidatesOptions = {
   audit?: JsonRecord | RetrospectiveAudit | null;
   allowIncompleteAudit?: boolean;
   incompleteAuditReason?: string;
+  sweepBatch?: string;
+  strictAnchors?: boolean;
+  evidenceIndex?: Pick<UserMessageIndex, "messages">;
 };
 const EXPERIENCE_REVIEW_FILE = "experience-review.md";
 
@@ -46,38 +50,40 @@ export function createRetrospectiveRun(dataDir: string, {
   guideRef?: string | null;
   guideHash?: string | null;
 } = {}) {
-  const reviewFocus = String(focus || "").trim();
-  const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${slugify(title).slice(0, 24)}`;
-  const runDir = path.join(layout(dataDir).retrospectives, runId);
-  fs.mkdirSync(runDir, { recursive: true });
-  const input = {
-    runId,
-    state: "created",
-    focus: reviewFocus,
-    sources: [],
-    guideRef,
-    guideHash,
-    createdAt: nowIso(),
-  };
-  writeJsonAtomic(path.join(runDir, "input.json"), input, dataDir);
-  writeJsonAtomic(path.join(runDir, "state.json"), { runId, state: "created", updatedAt: nowIso() }, dataDir);
-  writeJsonAtomic(path.join(runDir, "candidates.json"), { runId, candidates: [] }, dataDir);
-  writeTextAtomic(path.join(runDir, EXPERIENCE_REVIEW_FILE), retrospectiveSkeleton(runId), dataDir);
-  operationLog(dataDir, "retrospective.create", { runId });
-  return { runId, runDir, state: "created", focus: reviewFocus, sources: [], guideRef, guideHash };
+  return withLock(dataDir, "retrospectives", () => {
+    const reviewFocus = String(focus || "").trim();
+    const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomBytes(3).toString("hex")}-${slugify(title).slice(0, 24)}`;
+    const runDir = retrospectiveDir(dataDir, runId);
+    fs.mkdirSync(runDir, { recursive: true });
+    const input = {
+      runId,
+      state: "created",
+      focus: reviewFocus,
+      sources: [],
+      guideRef,
+      guideHash,
+      createdAt: nowIso(),
+    };
+    writeJsonAtomic(path.join(runDir, "input.json"), input, dataDir);
+    writeJsonAtomic(path.join(runDir, "state.json"), { runId, state: "created", candidatesRevision: 0, updatedAt: nowIso() }, dataDir);
+    writeJsonAtomic(path.join(runDir, "candidates.json"), { runId, candidatesRevision: 0, candidates: [] }, dataDir);
+    writeTextAtomic(path.join(runDir, EXPERIENCE_REVIEW_FILE), retrospectiveSkeleton(runId), dataDir);
+    operationLog(dataDir, "retrospective.create", { runId });
+    return { runId, runDir, state: "created", focus: reviewFocus, sources: [], guideRef, guideHash };
+  });
 }
 
 export function listRetrospectiveRuns(dataDir: string) {
   const root = layout(dataDir).retrospectives;
   if (!fs.existsSync(root)) return [];
   return fs.readdirSync(root)
-    .filter((entry) => fs.existsSync(path.join(root, entry, "input.json")))
+    .filter((entry) => ["input.json", "candidates.json"].some((file) => fs.existsSync(path.join(root, entry, file))))
     .map((runId) => getRetrospectiveRun(dataDir, runId))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export function getRetrospectiveRun(dataDir: string, runId: string) {
-  const runDir = path.join(layout(dataDir).retrospectives, runId);
+  const runDir = retrospectiveDir(dataDir, runId);
   const input = readJson<JsonRecord>(path.join(runDir, "input.json"), {});
   const candidates = readCandidates(dataDir, runId);
   const decisions = readDecisions(dataDir, runId);
@@ -99,18 +105,44 @@ export function getRetrospectiveRun(dataDir: string, runId: string) {
 }
 
 export function writeCandidates(dataDir: string, runId: string, candidates: JsonRecord[], options: WriteCandidatesOptions = {}): RetrospectiveCandidate[] {
+  return withLock(dataDir, "retrospectives", () => withLock(dataDir, "sweep", () => writeCandidatesLocked(dataDir, runId, candidates, options)));
+}
+
+export function addCandidateToRetrospective(dataDir: string, runId: string, candidate: JsonRecord, options: WriteCandidatesOptions = {}): RetrospectiveCandidate[] {
+  return withLock(dataDir, "retrospectives", () => withLock(dataDir, "sweep", () => {
+    if (options.sweepBatch) throw new Error("sweep commits must supply the full candidate file");
+    return writeCandidatesLocked(dataDir, runId, [...readCandidates(dataDir, runId), candidate], options);
+  }));
+}
+
+function writeCandidatesLocked(dataDir: string, runId: string, candidates: JsonRecord[], options: WriteCandidatesOptions) {
+  const file = path.join(retrospectiveDir(dataDir, runId), "candidates.json");
+  if (!options.sweepBatch) assertNoActiveWritingBatchForRunLocked(dataDir, runId);
+  if (options.sweepBatch && options.allowIncompleteAudit) throw new Error("sweep batches require a complete source audit");
   const parsed = candidates.map((candidate) => RetrospectiveCandidateSchema.parse({ ...candidate, runId }));
+  const current = readJson<{ candidatesRevision?: number; candidates: JsonRecord[] }>(file, { candidates: [] });
+  const revision = current.candidatesRevision ?? 0;
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision === Number.MAX_SAFE_INTEGER) throw conflict("invalid candidatesRevision");
   const audit = resolveRetrospectiveAudit(dataDir, runId, options);
   assertUniqueCandidateIds(parsed);
-  writeJsonAtomic(path.join(layout(dataDir).retrospectives, runId, "candidates.json"), { runId, audit, candidates: parsed }, dataDir);
-  writeRetrospectiveState(
-    dataDir,
-    runId,
-    "candidates_generated",
-    appliedStateExtra(readRetrospectiveState(dataDir, runId)),
-  );
-  refreshRetrospectiveMarkdown(dataDir, runId);
-  operationLog(dataDir, "retrospective.candidates.write", { runId, candidates: parsed.length, auditIncomplete: audit.incomplete });
+  const write = (candidatesRevision: number, replace: boolean) => {
+    if (replace) writeJsonAtomic(file, { runId, candidatesRevision, audit, candidates: parsed }, dataDir);
+    const state = readRetrospectiveState(dataDir, runId);
+    if (replace || state?.candidatesRevision !== candidatesRevision) {
+      writeRetrospectiveState(dataDir, runId, "candidates_generated", { ...appliedStateExtra(state), candidatesRevision });
+    }
+    refreshRetrospectiveMarkdown(dataDir, runId);
+    if (replace) operationLog(dataDir, "retrospective.candidates.write", { runId, candidates: parsed.length, auditIncomplete: audit.incomplete });
+  };
+  if (options.sweepBatch) {
+    commitSweepCandidatesLocked(dataDir, options.sweepBatch, { runId, candidates: parsed, revision, currentDigest: hashText(JSON.stringify(current.candidates)), write });
+  } else {
+    if (options.strictAnchors) {
+      const verification = verifyCandidateSourceAnchors(parsed, options.evidenceIndex ?? { messages: [] });
+      if (!verification.ok) throw new Error("strict evidence anchors failed: " + JSON.stringify(verification.errors));
+    }
+    write(revision + 1, true);
+  }
   return parsed;
 }
 
@@ -123,12 +155,12 @@ function assertUniqueCandidateIds(candidates: RetrospectiveCandidate[]): void {
 }
 
 export function readCandidates(dataDir: string, runId: string): RetrospectiveCandidate[] {
-  const raw = readJson<{ runId: string; candidates: JsonRecord[] }>(path.join(layout(dataDir).retrospectives, runId, "candidates.json"), { runId, candidates: [] });
+  const raw = readJson<{ runId: string; candidates: JsonRecord[] }>(path.join(retrospectiveDir(dataDir, runId), "candidates.json"), { runId, candidates: [] });
   return raw.candidates.map((candidate) => RetrospectiveCandidateSchema.parse(candidate));
 }
 
 export function readRetrospectiveAudit(dataDir: string, runId: string): RetrospectiveAudit | null {
-  const raw = readJson<JsonRecord>(path.join(layout(dataDir).retrospectives, runId, "candidates.json"), { runId, candidates: [] });
+  const raw = readJson<JsonRecord>(path.join(retrospectiveDir(dataDir, runId), "candidates.json"), { runId, candidates: [] });
   if (!raw.audit) return null;
   return RetrospectiveAuditSchema.parse(raw.audit);
 }
@@ -154,7 +186,7 @@ function resolveRetrospectiveAudit(dataDir: string, runId: string, options: Writ
 
 const NATIVE_SCAN_COVERAGES = new Set<RetrospectiveAudit["sourceCoverage"]>(["all-accessible", "bounded"]);
 
-function validateRetrospectiveAudit(audit: RetrospectiveAudit, allowIncomplete: boolean): void {
+export function validateRetrospectiveAudit(audit: RetrospectiveAudit, allowIncomplete: boolean): void {
   const missing = [
     ["sourceCoverage", audit.sourceCoverage !== "unknown" ? 1 : 0],
     ["searchedSources", audit.searchedSources.length],
@@ -175,9 +207,9 @@ function validateRetrospectiveAudit(audit: RetrospectiveAudit, allowIncomplete: 
   }
 }
 
-export function addDecision(dataDir: string, runId: string, decision: JsonRecord): RetrospectiveDecision {
-  const parsed = RetrospectiveDecisionSchema.parse({ ...decision, createdAt: decision.createdAt || nowIso() });
-  appendJsonl(path.join(layout(dataDir).retrospectives, runId, "decisions.jsonl"), parsed, dataDir);
+export function appendDecisionLocked(dataDir: string, runId: string, decision: Omit<RetrospectiveDecision, "id" | "createdAt"> & { createdAt?: string }): RetrospectiveDecision {
+  const parsed = RetrospectiveDecisionSchema.parse({ ...decision, id: crypto.randomUUID(), createdAt: decision.createdAt || nowIso() });
+  appendJsonl(path.join(retrospectiveDir(dataDir, runId), "decisions.jsonl"), parsed, dataDir);
   writeRetrospectiveState(dataDir, runId, "decisions_recorded", appliedStateExtra(readRetrospectiveState(dataDir, runId)));
   refreshRetrospectiveMarkdown(dataDir, runId);
   operationLog(dataDir, "retrospective.decision", { runId, candidateId: parsed.candidateId, action: parsed.action });
@@ -185,155 +217,20 @@ export function addDecision(dataDir: string, runId: string, decision: JsonRecord
 }
 
 export function readDecisions(dataDir: string, runId: string): RetrospectiveDecision[] {
-  return readJsonl(path.join(layout(dataDir).retrospectives, runId, "decisions.jsonl")).map((decision) => RetrospectiveDecisionSchema.parse(decision));
-}
-
-export function applyRetrospective(dataDir: string, runId: string) {
-  return withLock(dataDir, `retrospective-${slugify(runId)}`, () => applyRetrospectiveLocked(dataDir, runId));
-}
-
-export function previewApplyRetrospective(dataDir: string, runId: string) {
-  const state = readRetrospectiveState(dataDir, runId);
-  const candidates = readCandidates(dataDir, runId);
-  const decisions = readDecisions(dataDir, runId);
-  const latest = new Map(decisions.map((decision) => [decision.candidateId, decision]));
-  const applied = appliedCandidateIds(state, candidates);
-  const drafts: Array<{ candidateId: string; cardId: string; title: string; action: string }> = [];
-  const merges: Array<{ candidateId: string; targetCardId: string }> = [];
-  const skipped: Array<{ candidateId: string; reason: string }> = [];
-  const errors: Array<{ candidateId: string; error: string }> = [];
-  for (const candidate of candidates) {
-    if (applied.has(candidate.id)) {
-      skipped.push({ candidateId: candidate.id, reason: "already applied" });
-      continue;
-    }
-    const decision = latest.get(candidate.id);
-    if (!decision) {
-      skipped.push({ candidateId: candidate.id, reason: "no decision" });
-      continue;
-    }
-    if (decision.action === "reject") {
-      skipped.push({ candidateId: candidate.id, reason: "rejected" });
-      continue;
-    }
-    if (decision.action === "rewrite" && !decision.rewrite) {
-      errors.push({ candidateId: candidate.id, error: "rewrite decision requires rewrite payload" });
-      continue;
-    }
-    const next = candidateWithDecision(candidate, decision);
-    if (decision.action === "merge" && !decision.targetCardId) {
-      errors.push({ candidateId: candidate.id, error: "merge decision requires targetCardId" });
-      continue;
-    }
-    if (decision.action === "merge" && decision.targetCardId) {
-      if (!cardExists(dataDir, decision.targetCardId)) {
-        errors.push({ candidateId: candidate.id, error: `merge target card not found: ${decision.targetCardId}` });
-        continue;
-      }
-      merges.push({ candidateId: candidate.id, targetCardId: decision.targetCardId });
-      continue;
-    }
-    drafts.push({
-      candidateId: candidate.id,
-      cardId: slugify(next.id || next.title),
-      title: next.title,
-      action: decision.action,
-    });
-  }
-  return { ok: errors.length === 0, runId, dryRun: true, drafts, merges, skipped, errors };
-}
-
-function applyRetrospectiveLocked(dataDir: string, runId: string) {
-  const state = readRetrospectiveState(dataDir, runId);
-  const candidates = readCandidates(dataDir, runId);
-  const decisions = readDecisions(dataDir, runId);
-  const latest = new Map(decisions.map((decision) => [decision.candidateId, decision]));
-  const applied = appliedCandidateIds(state, candidates);
-  const created: ExperienceCard[] = [];
-  const merges: Array<{ candidateId: string; targetCardId: string }> = [];
-  const newApplied: JsonRecord[] = [];
-  for (const candidate of candidates) {
-    if (applied.has(candidate.id)) continue;
-    const decision = latest.get(candidate.id);
-    if (!decision || decision.action === "reject") continue;
-    if (decision.action === "rewrite" && !decision.rewrite) {
-      throw new Error(`rewrite decision requires rewrite payload: ${candidate.id}`);
-    }
-    const next = candidateWithDecision(candidate, decision);
-    if (decision.action === "merge" && !decision.targetCardId) {
-      throw new Error(`merge decision requires targetCardId: ${candidate.id}`);
-    }
-    if (decision.action === "merge" && decision.targetCardId) {
-      mergeCandidateIntoCard(dataDir, next, decision.targetCardId, runId);
-      merges.push({ candidateId: candidate.id, targetCardId: decision.targetCardId });
-      newApplied.push({ candidateId: candidate.id, action: "merge", targetCardId: decision.targetCardId });
-      continue;
-    }
-    const card = createDraftFromCandidate(dataDir, next, runId);
-    created.push(card);
-    newApplied.push({ candidateId: candidate.id, action: "draft", cardId: card.id });
-  }
-  const previousDrafts = Array.isArray(state?.drafts) ? state.drafts.map(String) : [];
-  const previousMerges = Array.isArray(state?.merges) ? state.merges : [];
-  const nextDrafts = Array.from(new Set([...previousDrafts, ...created.map((card) => card.id)]));
-  const nextMerges = [...previousMerges, ...merges];
-  const nextApplied = [
-    ...(Array.isArray(state?.applied) ? state.applied : []),
-    ...newApplied,
-  ].filter((item) => item.candidateId);
-  const complete = candidates.every((candidate) => {
-    const decision = latest.get(candidate.id);
-    return decision?.action === "reject"
-      || applied.has(candidate.id)
-      || nextApplied.some((item) => item.candidateId === candidate.id);
+  const file = path.join(retrospectiveDir(dataDir, runId), "decisions.jsonl");
+  const contents = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  return contents.split("\n").flatMap((line, lineIndex) => {
+    if (!line.trim()) return [];
+    const decision = RetrospectiveDecisionSchema.parse(JSON.parse(line));
+    return [{ ...decision, id: decision.id ?? `legacy:${lineIndex}:${decision.createdAt}` }];
   });
-  writeRetrospectiveState(dataDir, runId, complete ? "applied_to_drafts" : "decisions_recorded", { drafts: nextDrafts, merges: nextMerges, applied: nextApplied });
-  refreshRetrospectiveMarkdown(dataDir, runId);
-  operationLog(dataDir, "retrospective.apply", { runId, drafts: created.map((card) => card.id), merges });
-  return { ok: true, runId, drafts: created, merges };
 }
 
-function mergeCandidateIntoCard(dataDir: string, candidate: RetrospectiveCandidate, targetCardId: string, runId: string) {
-  const active = cardPath(dataDir, "active", targetCardId);
-  const draft = cardPath(dataDir, "draft", targetCardId);
-  const source = fs.existsSync(active) ? active : fs.existsSync(draft) ? draft : null;
-  if (!source) throw new Error(`merge target card not found: ${targetCardId}`);
-  const card = readCardFile(source);
-  const next = {
-    ...card,
-    category: card.category && card.category !== DEFAULT_CATEGORY ? card.category : candidate.category,
-    triggers: Array.from(new Set([...card.triggers, ...candidate.triggers])),
-    negativeTriggers: Array.from(new Set([...card.negativeTriggers, ...candidate.negativeTriggers])),
-    topics: Array.from(new Set([...card.topics, ...candidate.topics])),
-    intentModes: mergeIntentModes(card.intentModes, candidate.intentModes),
-    appliesTo: Array.from(new Set([...card.appliesTo, ...candidate.appliesTo])),
-    requiredSignals: Array.from(new Set([...card.requiredSignals, ...candidate.requiredSignals])),
-    requiredAllSignals: Array.from(new Set([...card.requiredAllSignals, ...candidate.requiredAllSignals])),
-    blockedSignals: Array.from(new Set([...card.blockedSignals, ...candidate.blockedSignals])),
-    applicability: mergeApplicability(card.applicability, candidate.applicability),
-    sources: Array.from(new Set([...card.sources, `retrospective:${runId}`])),
-    origin: card.origin.createdBy === "manual"
-      ? { ...card.origin, adapter: card.origin.adapter === "unknown" ? "manual" : card.origin.adapter, createdBy: "retrospective" as const }
-      : card.origin,
-    sourceRefs: Array.from(new Map([
-      ...card.sourceRefs,
-      { type: "retrospective" as const, ref: runId },
-      ...candidate.sourceRefs,
-    ].map((item) => [`${item.type}:${item.ref}`, item])).values()),
-    summary: card.summary || candidate.summary,
-    rule: appendUniqueRule(card.rule, candidate.rule),
-    body: card.body,
-    updatedAt: nowIso(),
-  };
-  writeCard(dataDir, next);
-  return next;
+export function retrospectiveDir(dataDir: string, runId: string): string {
+  if (!runId || runId === "." || runId === ".." || /[\/\\\0]/.test(runId)) throw new Error("invalid retrospective run ID");
+  return path.join(layout(dataDir).retrospectives, runId);
 }
 
-function appendUniqueRule(current: string, reusableRule: string): string {
-  const next = reusableRule.trim();
-  if (!next || current.includes(next)) return current;
-  return `${current.trim()}\n\n${next}`.trim();
-}
 
 export function candidateFromLesson(runId: string, lesson: JsonRecord): RetrospectiveCandidate {
   const title = lesson.title || "Untitled lesson";
@@ -352,11 +249,12 @@ export function candidateFromLesson(runId: string, lesson: JsonRecord): Retrospe
     topics: firstFilledArray(recall.topics, lesson.topics),
     intentModes: criteria.intent_modes || lesson.intentModes || {},
     appliesTo: normalizeOperationPhases(lesson.applies_to ?? lesson.appliesTo),
-    requiredSignals: toStringArray(engineHints.positive),
-    requiredAllSignals: toStringArray(engineHints.required_all || engineHints.requiredAll),
-    blockedSignals: toStringArray(engineHints.negative),
+    requiredSignals: firstFilledArray(engineHints.positive, lesson.requiredSignals),
+    requiredAllSignals: firstFilledArray(engineHints.required_all, engineHints.requiredAll, lesson.requiredAllSignals),
+    blockedSignals: firstFilledArray(engineHints.negative, lesson.blockedSignals),
     applicability: normalizeScope(firstFilledRecord(lesson.scope, lesson.applicability)),
     evidence: Array.isArray(lesson.evidence) ? lesson.evidence : [],
+    evidenceAnchors: lesson.evidenceAnchors,
     origin: lesson.origin || {},
     sourceRefs: Array.isArray(lesson.sourceRefs) ? lesson.sourceRefs : [],
     conflicts: Array.isArray(lesson.conflicts) ? lesson.conflicts : [],
@@ -413,8 +311,8 @@ function deriveRetrospectiveState(runDir: string, candidates: RetrospectiveCandi
   return "created";
 }
 
-function writeRetrospectiveState(dataDir: string, runId: string, state: string, extra: JsonRecord = {}): void {
-  writeJsonAtomic(path.join(layout(dataDir).retrospectives, runId, "state.json"), {
+export function writeRetrospectiveState(dataDir: string, runId: string, state: string, extra: JsonRecord = {}): void {
+  writeJsonAtomic(path.join(retrospectiveDir(dataDir, runId), "state.json"), {
     runId,
     state,
     updatedAt: nowIso(),
@@ -422,37 +320,20 @@ function writeRetrospectiveState(dataDir: string, runId: string, state: string, 
   }, dataDir);
 }
 
-function readRetrospectiveState(dataDir: string, runId: string): JsonRecord | null {
-  return readJson<JsonRecord | null>(path.join(layout(dataDir).retrospectives, runId, "state.json"), null);
+export function readRetrospectiveState(dataDir: string, runId: string): JsonRecord | null {
+  return readJson<JsonRecord | null>(path.join(retrospectiveDir(dataDir, runId), "state.json"), null);
 }
 
-function appliedStateExtra(state: JsonRecord | null): JsonRecord {
+export function appliedStateExtra(state: JsonRecord | null): JsonRecord {
   if (!state) return {};
   return {
+    candidatesRevision: state.candidatesRevision ?? 0,
     drafts: Array.isArray(state.drafts) ? state.drafts : [],
     merges: Array.isArray(state.merges) ? state.merges : [],
     applied: Array.isArray(state.applied) ? state.applied : [],
   };
 }
 
-function appliedCandidateIds(state: JsonRecord | null, candidates: RetrospectiveCandidate[]): Set<string> {
-  const ids = new Set<string>();
-  for (const item of Array.isArray(state?.applied) ? state.applied : []) {
-    if (item?.candidateId) ids.add(String(item.candidateId));
-  }
-  for (const item of Array.isArray(state?.merges) ? state.merges : []) {
-    if (item?.candidateId) ids.add(String(item.candidateId));
-  }
-  const draftIds = new Set((Array.isArray(state?.drafts) ? state.drafts : []).map(String));
-  for (const candidate of candidates) {
-    if (draftIds.has(slugify(candidate.id || candidate.title))) ids.add(candidate.id);
-  }
-  return ids;
-}
-
-function cardExists(dataDir: string, id: string): boolean {
-  return fs.existsSync(cardPath(dataDir, "active", id)) || fs.existsSync(cardPath(dataDir, "draft", id));
-}
 
 function retrospectiveSkeleton(runId: string): string {
   return `# 经验草稿审批
@@ -464,8 +345,8 @@ function retrospectiveSkeleton(runId: string): string {
 `;
 }
 
-function refreshRetrospectiveMarkdown(dataDir: string, runId: string): void {
-  const runDir = path.join(layout(dataDir).retrospectives, runId);
+export function refreshRetrospectiveMarkdown(dataDir: string, runId: string): void {
+  const runDir = retrospectiveDir(dataDir, runId);
   const candidates = readCandidates(dataDir, runId);
   const audit = readRetrospectiveAudit(dataDir, runId);
   const decisions = readDecisions(dataDir, runId);
@@ -474,7 +355,7 @@ function refreshRetrospectiveMarkdown(dataDir: string, runId: string): void {
 }
 
 function renderRetrospectiveMarkdown(runId: string, state: string, audit: RetrospectiveAudit | null, candidates: RetrospectiveCandidate[], decisions: RetrospectiveDecision[]): string {
-  const latestDecision = new Map(decisions.map((decision) => [decision.candidateId, decision]));
+  const latestDecision = resolveLatestCandidateDecisions(decisions);
   const sections = sortCandidatesForReview(candidates).map((candidate, index) => {
     const triggerText = [
       candidate.triggers.map((trigger) => `- ${trigger}`).join("\n") || "- 待补充",
@@ -576,6 +457,7 @@ function legacySourceCoverage(scope: RetrospectiveAudit["scope"]): Retrospective
 }
 
 function renderDecisionBlock(decision: RetrospectiveDecision | undefined): string {
+  if (decision?.action === "reopen") return "> 审批：待审批（已撤销跳过）";
   if (!decision) {
     return [
       "> 审批：待定",
@@ -591,31 +473,18 @@ function renderDecisionBlock(decision: RetrospectiveDecision | undefined): strin
   ].filter(Boolean).join("\n");
 }
 
-function candidateWithDecision(candidate: RetrospectiveCandidate, decision: RetrospectiveDecision): RetrospectiveCandidate {
+export function candidateWithDecision(candidate: RetrospectiveCandidate, decision: RetrospectiveDecision): RetrospectiveCandidate {
   const rewrite = decision.rewrite || {};
   return RetrospectiveCandidateSchema.parse({
     ...candidate,
     ...rewrite,
     runId: candidate.runId,
+    id: candidate.id,
+    origin: candidate.origin,
+    sourceRefs: candidate.sourceRefs,
+    evidence: candidate.evidence,
+    evidenceAnchors: candidate.evidenceAnchors,
     category: normalizeCategory(rewrite.category || candidate.category),
-    applicability: rewrite.scope ? normalizeScope(rewrite.scope) : candidate.applicability,
+    applicability: rewrite.scope || rewrite.applicability ? normalizeScope(rewrite.scope ?? rewrite.applicability) : candidate.applicability,
   });
-}
-
-function mergeApplicability(current: ExperienceCard["applicability"], next: RetrospectiveCandidate["applicability"]): ExperienceCard["applicability"] {
-  const base = current.level !== "global" ? current : next;
-  return {
-    ...base,
-    excludeProjects: Array.from(new Set([
-      ...(current.excludeProjects || []),
-      ...(next.excludeProjects || []),
-    ].map((value) => String(value || "").trim()).filter(Boolean))),
-  };
-}
-
-function mergeIntentModes(current: ExperienceCard["intentModes"], next: RetrospectiveCandidate["intentModes"]): ExperienceCard["intentModes"] {
-  return {
-    include: Array.from(new Set([...(current?.include || []), ...(next?.include || [])])),
-    exclude: Array.from(new Set([...(current?.exclude || []), ...(next?.exclude || [])])),
-  };
 }

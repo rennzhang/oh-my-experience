@@ -1,8 +1,9 @@
 import path from "node:path";
-import { buildCardIndex, type CardIndexEntry } from "./cards.js";
-import type { ExperienceLibrary } from "./library-stack.js";
+import { buildCardIndex, indexEntryFromCard, type CardIndexEntry } from "./cards.js";
+import { readLibraryStackCards, resolveLibraryStack, type ExperienceLibrary, type LibraryScope } from "./library-stack.js";
+import { loadConfig } from "./config.js";
 import { buildQueryPlan, buildTaskEnvelope, normalize, tokenize } from "./matcher.js";
-import { projectFamilyKey, projectKeyAliases } from "./project-context.js";
+import { effectiveProjectKeys, excludedProjectMatches, isApplicable, uniqueNonEmpty } from "./project-context.js";
 import { buildScoringCorpus, scoreDocument, type MatchReason, type ScoredCard } from "./retrieval-scoring.js";
 import {
   DEFAULT_ADDITIONAL_CONTEXT_MAX_CHARS,
@@ -15,7 +16,7 @@ import {
   RETRIEVAL_SCORER_VERSION,
 } from "./retrieval-contract.js";
 import { getSignalDefinition, isKnownSignalId } from "./signal-registry.js";
-import type { ProjectContext } from "./schema.js";
+import { ExperienceCardSchema, type ProjectContext } from "./schema.js";
 import { cardSimilarity, type SimilarCardHint } from "./similarity.js";
 import { addDistinctSemanticCandidate } from "./semantic-admission.js";
 import { SEMANTIC_DEFAULTS, type SemanticOptions, type SemanticRecall } from "./semantic-types.js";
@@ -73,6 +74,7 @@ export interface RetrievalDiagnostics {
   selectedCardIds: string[];
   candidates: RetrievalCandidateDiagnostic[];
   semantic?: Pick<SemanticRecall, "status" | "reason">;
+  inspectedCard?: RetrievalCandidateDiagnostic;
 }
 
 export interface DetailedMatchResult {
@@ -89,6 +91,7 @@ export interface MatchOptions {
   additionalContextMaxChars?: number;
   semantic?: SemanticRecall;
   semanticOptions?: SemanticOptions;
+  inspectCardKey?: string;
 }
 
 export interface ExplainMetadata {
@@ -198,6 +201,7 @@ export function matchCardEntriesDetailed(
     .sort(compareDiagnosticCandidate)
     .slice(0, DEFAULT_DIAGNOSTIC_CANDIDATE_LIMIT)
     .map((candidate) => candidateDiagnostic(candidate, selectedKeys.has(candidateIdentity(candidate.card))));
+  const target = options.inspectCardKey ? candidateStates.get(options.inspectCardKey) : undefined;
   const abstainReason = matches.length
     ? null
     : timedOut && options.failOpenOnTimeout
@@ -223,10 +227,47 @@ export function matchCardEntriesDetailed(
       abstainReason,
       selectedCardIds: matches.map((match) => match.card.id),
       candidates: candidateRows,
+      ...(target ? { inspectedCard: candidateDiagnostic(target, selectedKeys.has(candidateIdentity(target.card))) } : {}),
       ...(options.semantic && options.semantic.status !== "disabled" ? {
         semantic: { status: options.semantic.status, reason: options.semantic.reason },
       } : {}),
     },
+  };
+}
+
+export function previewCardRecall(dataDir: string, input: { prompt: string; card: unknown; cwd?: string; scope?: LibraryScope }) {
+  const scope = input.scope ?? "global";
+  const { retrieval } = loadConfig(dataDir);
+  const stack = resolveLibraryStack(dataDir, input.cwd);
+  const library = stack.libraries.find((item) => item.scope === scope);
+  if (!library?.readable) throw new Error(`${scope} library is unavailable in the effective cwd`);
+  const card = ExperienceCardSchema.parse({ ...Object(input.card), status: "active", createdAt: "", updatedAt: "" });
+  const target = { ...indexEntryFromCard(library.dataDir, card), libraryScope: scope, libraryPath: library.dataDir, projectRoot: library.projectRoot };
+  const cardKey = candidateIdentity(target);
+  const cards = readLibraryStackCards(stack).filter((entry) => candidateIdentity(entry) !== cardKey);
+  cards.push(target);
+  const { matches, diagnostics } = matchCardEntriesDetailed(cards, input.prompt, {
+    threshold: retrieval.minScore, limit: retrieval.maxCards,
+    projectContext: stack.projectContext, inspectCardKey: cardKey,
+  });
+  const rendered = buildContextPlan(matches, { maxChars: retrieval.additionalContextMaxChars });
+  const scored = diagnostics.inspectedCard ?? null;
+  const applicable = isApplicable(target, stack.projectContext);
+  const selected = scored?.selected ?? false;
+  const included = rendered.renderedCardKeys.includes(cardKey);
+  let rejectionReason = scored?.rejectionReason ?? null;
+  if (card.recallPolicy === "off") rejectionReason = "recall-policy:off";
+  else if (card.baseline) rejectionReason = "baseline-channel";
+  else if (!applicable) rejectionReason = excludedProjectMatches(target.applicability.excludeProjects, stack.projectContext) ? "applicability:excluded-project" : "applicability:scope-mismatch";
+  else if (selected && !included) rejectionReason = "context-budget";
+  const targetRank = matches.findIndex((match) => candidateIdentity(match.card) === cardKey);
+  const competingCardKeys = matches.slice(0, targetRank < 0 ? matches.length : targetRank).map((match) => candidateIdentity(match.card));
+  return {
+    ok: true, mode: "lexical" as const, cwd: stack.projectContext.cwd, projectContext: stack.projectContext,
+    threshold: diagnostics.threshold, limit: diagnostics.limit, additionalContextMaxChars: retrieval.additionalContextMaxChars,
+    cardKey, applicable, baseline: card.baseline, scored, passedThreshold: scored ? scored.score >= diagnostics.threshold : null,
+    selected, rendered: included, rejectionReason, competingCardKeys, renderedCardKeys: rendered.renderedCardKeys,
+    additionalContext: rendered.additionalContext, diagnostics, warnings: stack.warnings,
   };
 }
 
@@ -314,8 +355,6 @@ interface RecallMenuEntry {
   id: string;
   title: string;
   summary: string;
-  domain: string;
-  ops: string[];
 }
 
 // The menu is a model-facing fallback, not another admission gate: it appears
@@ -326,10 +365,8 @@ export function shouldOfferRecallMenu(matches: MatchResult[], threshold: number,
   return topScore < threshold + Math.max(0, scoreMargin);
 }
 
-// The fallback menu is relevance-filtered, not a zero-signal dump. A card
-// enters only when it is a weak hit, shares the query domain, or matches the
-// operation phase; character budget can shorten a description but never
-// replaces relevance as the selection rule.
+// A weak hit or shared domain admits a card. Operation phases only rank
+// cards that already have relevant evidence.
 const MENU_SOFT_REJECTION = /^(below-threshold|insufficient-independent-evidence|post-selection:)/;
 const INTENT_PHASES: Record<string, string[]> = {
   execute: ["edit"],
@@ -378,13 +415,13 @@ function menuMatch(
 ): RecallMenuMatch | null {
   // A hard recall gate (negative trigger, blocked signal, intent mismatch)
   // must never be re-introduced by the fallback index.
-  if (!candidate.eligible && candidate.rejectionReason && !MENU_SOFT_REJECTION.test(candidate.rejectionReason)) {
+  if (candidate.rejectionReason && !MENU_SOFT_REJECTION.test(candidate.rejectionReason)) {
     return null;
   }
-  const phaseHits = (candidate.appliesTo || []).filter((phase) => phases.has(phase));
   const domainHit = menuDomainHit(candidate.category || "", context);
   const lexicalHit = candidate.score > 0;
-  if (!candidate.eligible && !phaseHits.length && !domainHit && !lexicalHit) return null;
+  if (!candidate.eligible && !domainHit && !lexicalHit) return null;
+  const phaseHits = (candidate.appliesTo || []).filter((phase) => phases.has(phase));
   const rank = candidate.eligible
     ? 1000 + candidate.score
     : phaseHits.length * 40 + (domainHit ? 25 : 0) + Math.min(candidate.rawScore, 100);
@@ -393,8 +430,6 @@ function menuMatch(
       id: candidate.id,
       title: candidate.title,
       summary: candidate.summary,
-      domain: candidate.category || "未分类",
-      ops: candidate.appliesTo || [],
     },
     rank,
   };
@@ -417,9 +452,10 @@ function selectMenuEntries(
 export function buildRecallMenuFromCandidates(
   candidates: RetrievalCandidateDiagnostic[],
   prompt: string,
-  options: { maxCards: number; maxChars: number },
+  options: Pick<RecallMenuOptions, "maxCards" | "maxChars"> & { renderedCardIds?: readonly string[] },
 ): RecallMenuResult {
-  const matches = selectMenuEntries(candidates, prompt);
+  const renderedCardIds = new Set(options.renderedCardIds);
+  const matches = selectMenuEntries(candidates.filter((card) => !renderedCardIds.has(card.id)), prompt);
   return renderRecallMenu(
     matches.map((match) => match.entry),
     options,
@@ -459,69 +495,65 @@ function renderRecallMenu(entries: RecallMenuEntry[], options: { maxCards: numbe
   if (!entries.length || options.maxChars <= 0 || options.maxCards <= 0) {
     return { text: "", cardIds: [], chars: 0, available };
   }
-  const header = [
-    "# OME 低置信召回目录",
-    "",
-    "没有强命中。这是按相关性筛选的 active 卡索引，不是匹配提醒。每条格式为 `[领域 · 操作阶段] 标题 (id)`，第二行是描述；`未标注` 表示该卡尚未标注操作阶段。只有确实相关才使用，并用 `ome experience show <id> --section rule` 取完整规则。",
-  ].join("\n");
+  const header = "# OME 低置信召回目录\n\n适用时用 `ome experience show <id> --section rule` 查看完整规则。\n\n";
   const lines: string[] = [];
-  const cardIds: string[] = [];
-  let chars = 0;
-  for (const entry of entries.slice(0, options.maxCards)) {
-    const ops = entry.ops.length ? entry.ops.join("/") : "未标注";
-    const headerLine = `- [${entry.domain} · ${ops}] ${oneLine(entry.title, 80)} (${entry.id})`;
-    const separator = lines.length ? 1 : 0;
-    const remaining = options.maxChars - chars - separator;
-    if (remaining < headerLine.length) continue;
-    const summary = oneLine(entry.summary, 120);
-    const prefix = "\n  描述：";
-    const descriptionBudget = remaining - headerLine.length - prefix.length;
-    let block = headerLine;
-    if (summary && descriptionBudget >= 8) {
-      block += prefix + (summary.length <= descriptionBudget
-        ? summary
-        : `${summary.slice(0, descriptionBudget - 1)}…`);
-    }
-    lines.push(block);
-    cardIds.push(entry.id);
-    chars += block.length + separator;
+  const cardIds = new Set<string>();
+  let chars = header.length;
+  for (const entry of entries) {
+    if (cardIds.size >= options.maxCards) break;
+    if (cardIds.has(entry.id)) continue;
+    const prefix = `- ${oneLine(entry.title, 72)} · `;
+    const suffix = ` (${entry.id})`;
+    const summary = oneLine(entry.summary, entry.summary.length);
+    const separatorChars = lines.length ? 1 : 0;
+    const conditionBudget = Math.min(48, options.maxChars - chars - separatorChars - prefix.length - suffix.length);
+    if (conditionBudget < Math.min(8, summary.length)) continue;
+    const condition = summary.length <= conditionBudget ? summary : `${summary.slice(0, conditionBudget - 1)}…`;
+    const line = `${prefix}${condition}${suffix}`;
+    lines.push(line);
+    cardIds.add(entry.id);
+    chars += line.length + separatorChars;
   }
   if (!lines.length) return { text: "", cardIds: [], chars: 0, available };
   return {
-    text: `${header}\n\n${lines.join("\n")}`,
-    cardIds,
+    text: `${header}${lines.join("\n")}`,
+    cardIds: [...cardIds],
     chars,
     available,
   };
 }
 
+
 export function renderAdditionalContext(matches: MatchResult[], options: ContextOptions = {}): string {
+  return renderContext(matches, options).additionalContext;
+}
+
+function renderContext(matches: MatchResult[], options: ContextOptions) {
   const maxChars = options.maxChars ?? DEFAULT_ADDITIONAL_CONTEXT_MAX_CHARS;
-  if (!matches.length || maxChars <= 0) return "";
+  const renderedCardKeys: string[] = [];
+  if (!matches.length || maxChars <= 0) return { additionalContext: "", renderedCardKeys };
   const copy = contextCopy();
-  const blocks = matches.map((result, index) => ({
-    result,
-    block: contextBlock(result, index + 1, copy),
-  }));
-  for (let count = blocks.length; count > 0; count -= 1) {
-    const lines = [
-      copy.heading,
-      copy.finalReport,
-      ...blocks.slice(0, count).map((item) => item.block),
-    ];
-    const context = lines.join("\n");
-    if (context.length <= maxChars) return context;
+  const lines = [copy.heading, copy.finalReport];
+  let used = copy.heading.length + copy.finalReport.length + 1;
+  for (const match of matches) {
+    const block = contextBlock(match, renderedCardKeys.length + 1, copy);
+    if (used + block.length + 1 > maxChars) break;
+    used += block.length + 1;
+    lines.push(block);
+    renderedCardKeys.push(candidateIdentity(match.card));
   }
-  return "";
+  return { additionalContext: renderedCardKeys.length ? lines.join("\n") : "", renderedCardKeys };
 }
 
 export function buildContextPlan(matches: MatchResult[], options: ContextOptions = {}) {
-  const additionalContext = renderAdditionalContext(matches, options);
+  const rendered = renderContext(matches, options);
+  const cards = matches.map((match) => match.card.id);
   return {
-    cards: matches.map((match) => match.card.id),
-    additionalContext,
-    truncated: matches.length > 0 && !matches.every((match) => additionalContext.includes(match.card.id)),
-    budgetUsedChars: additionalContext.length,
+    cards,
+    ...rendered,
+    renderedCardIds: cards.slice(0, rendered.renderedCardKeys.length),
+    truncated: rendered.renderedCardKeys.length < matches.length,
+    budgetUsedChars: rendered.additionalContext.length,
   };
 }
 
@@ -770,91 +802,6 @@ function primaryTopic(card: CardIndexEntry): string {
   return (card.topics || [])[0] || (card.triggers || [])[0] || card.id;
 }
 
-function effectiveProjectKeys(applicability: CardIndexEntry["applicability"] | undefined): string[] {
-  const keys = uniqueNonEmpty(applicability?.projectKeys);
-  if (keys.length) return keys;
-  const single = String(applicability?.projectKey || "").trim();
-  return single ? [single] : [];
-}
-
-function isApplicable(card: CardIndexEntry, context: ProjectContext | null): boolean {
-  const applicability = card.applicability || { level: "global" };
-  // Exclusion always wins over any positive scope, including multi-repo targets.
-  if (excludedProjectMatches(applicability.excludeProjects, context)) return false;
-  const declaredKeys = uniqueNonEmpty(applicability.projectKeys);
-  const workflowProjects = uniqueNonEmpty(applicability.workflowProjects);
-  const hasModulePath = normalizeModulePath(applicability.modulePath) !== ".";
-  // A declared `project_keys` list and a module path are mutually exclusive: one
-  // relative path cannot be validated across a target list, even with one item.
-  // The legacy single `project_key` plus module path stays supported.
-  if (declaredKeys.length && hasModulePath) return false;
-  // Project identity on a global card is a contradiction; fail closed instead of
-  // silently widening it to every repository.
-  if (applicability.level === "global" && (declaredKeys.length || applicability.projectKey || workflowProjects.length)) return false;
-  if (applicability.level === "global") return true;
-  // A workflow card spans projects; its project list is metadata, not a cwd
-  // gate. Narrow triggers decide recall, so arbitrary control repos work.
-  if (applicability.level === "workflow") {
-    return !declaredKeys.length && !applicability.projectKey && !hasModulePath;
-  }
-  if (!context?.projectKey) return false;
-  const projectKeys = effectiveProjectKeys(applicability);
-  return projectKeys.length > 0
-    && (applicability.level === "project"
-      ? projectKeysMatch(projectKeys, context, false)
-      : applicability.level === "project-family"
-        ? projectKeysMatch(projectKeys, context, true)
-        : false)
-    && modulePathMatches(applicability.modulePath, context.modulePath);
-}
-
-function excludedProjectMatches(excludeProjects: string[] | undefined, context: ProjectContext | null): boolean {
-  const exclusions = uniqueNonEmpty(excludeProjects);
-  if (!exclusions.length || !context) return false;
-  const aliases = contextProjectAliases(context);
-  const identity = uniqueNonEmpty([
-    ...aliases,
-    ...aliases.map((value) => projectFamilyKey(value)),
-  ]);
-  return exclusions.some((pattern) => identity.some((value) => projectIdentityMatches(value, pattern)));
-}
-
-function contextProjectAliases(context: ProjectContext): string[] {
-  const raw = uniqueNonEmpty([
-    context.projectKey,
-    context.packageName,
-    context.root ? path.basename(context.root) : "",
-    ...(context.projectAliases || []),
-  ]);
-  return uniqueNonEmpty([
-    ...raw,
-    ...raw.flatMap((value) => projectKeyAliases(value)),
-  ]).map((value) => value.toLowerCase());
-}
-
-function projectKeysMatch(keys: string[], context: ProjectContext, byFamily: boolean): boolean {
-  const aliases = contextProjectAliases(context);
-  return keys.some((key) => {
-    const candidates = uniqueNonEmpty([key, ...projectKeyAliases(key)]).map((value) => value.toLowerCase());
-    return candidates.some((candidate) => {
-      if (!byFamily) return aliases.includes(candidate);
-      const family = projectFamilyKey(candidate)?.toLowerCase();
-      return Boolean(family) && aliases.some((alias) => projectFamilyKey(alias)?.toLowerCase() === family);
-    });
-  });
-}
-
-function projectIdentityMatches(value: string, pattern: string): boolean {
-  const haystack = value.toLowerCase();
-  const needle = pattern.trim().toLowerCase();
-  if (!needle) return false;
-  return haystack === needle || haystack.endsWith(`/${needle}`);
-}
-
-function uniqueNonEmpty(values: Array<string | null | undefined> | undefined): string[] {
-  return Array.from(new Set((values || []).map((value) => String(value || "").trim()).filter(Boolean)));
-}
-
 function filteredByApplicability(cards: CardIndexEntry[], context: ProjectContext | null) {
   return cards
     .filter((card) => card.status === "active" && card.recallPolicy !== "off" && !isApplicable(card, context))
@@ -864,27 +811,6 @@ function filteredByApplicability(cards: CardIndexEntry[], context: ProjectContex
       libraryScope: card.libraryScope || "global",
       applicability: card.applicability,
     }));
-}
-
-function modulePathMatches(expected: string | null | undefined, actual: string | null | undefined): boolean {
-  const target = normalizeModulePath(expected)?.toLowerCase();
-  if (!target || target === ".") return true;
-  const current = normalizeModulePath(actual)?.toLowerCase();
-  if (!current) return false;
-  if (current === target || current.startsWith(`${target}/`)) return true;
-  // Older cards may carry an absolute path from a named worktree. The project
-  // identity already matched, so a suffix check is safe and handles the
-  // worktree root that no longer exists at the current cwd.
-  return target.startsWith("/") && current.includes("/") && target.endsWith(`/${current}`);
-}
-
-function normalizeModulePath(value: string | null | undefined): string | null {
-  const normalized = String(value || "")
-    .replace(/\\/g, "/")
-    .replace(/^\.\/+/, "")
-    .replace(/\/+$/g, "")
-    .trim();
-  return normalized || ".";
 }
 
 const REASON_FIELD_COPY: Record<string, string> = {

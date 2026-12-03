@@ -1,5 +1,7 @@
 import { packageInfo, packageRoot } from "./package-info.js";
 import { planInitHooks, installInitHooks, selectedProviders, hookInstallOptions, hookAdapter, planInitSkills, planSkill, installInitSkills, uninstallSkill, codexHome, claudeHome, cursorHome, recordHookConfig, providerName, ompHome, agyHome, OME_SKILL_MARKER, HOOK_PROVIDERS, type HookProvider } from "./agents.js";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -42,6 +44,8 @@ import {
   renderAdditionalContext,
   pruneMaterializedSessions,
   repairIndex,
+  repairLocks,
+  pruneMissingSources,
   readSessionIndex,
   readLibraryStackCards,
   resolveLibraryStack,
@@ -62,6 +66,12 @@ import {
   applyRetrospective,
   candidateFromLesson,
   type UserIndexSourceInput,
+  resolveOmpHome,
+  USER_INDEX_PROVIDERS,
+  addCandidateToRetrospective,
+  prepareSourceSweep,
+  markSourceSweep,
+  type UserIndexProviderName,
 } from "../../core/src/index.js";
 import { defaultConfigHome } from "../../core/src/storage.js";
 import { scanCodexSessions } from "../../adapters/sources/codex-sessions/src/importer.js";
@@ -69,10 +79,10 @@ import { checkSpool, scanSpoolSessions } from "../../adapters/sources/spool/src/
 import { runHook } from "../../hook-runtime/src/run.js";
 import { semanticCommand } from "./semantic.js";
 import { recallCardEntriesDetailed } from "../../core/src/semantic-embedding.js";
+import { startUiServer } from "../../ui/src/server.js";
 
 type CliFlags = Record<string, any>;
 type ParsedArgs = { flags: CliFlags; positionals: string[] };
-type UserIndexProviderName = "codex" | "claude" | "grok";
 const RETROSPECTIVE_GUIDE_REF = "skills/oh-my-experience/references/reflect-retrospective.md";
 const EXPERIENCE_REVIEW_FILE = "experience-review.md";
 const SPOOL_CLI_PACKAGE = "@spool-lab/cli";
@@ -92,6 +102,7 @@ const KNOWN_COMMANDS = [
   "semantic",
   "source",
   "stats",
+  "ui",
   "uninstall",
   "version",
 ];
@@ -109,15 +120,63 @@ export async function runCli(argv: string[]) {
   if (command === "config") return configCommand(dataDir, subcommand, args);
   if (command === "semantic") return semanticCommand(dataDir, subcommand, args);
   if (command === "reflect") return reflectCommand(scopedExperienceDataDir(dataDir, args), subcommand, args);
-  if (command === "source") return sourceCommand(dataDir, subcommand, args);
+  if (command === "source") return sourceCommand(subcommand === "sweep" || subcommand === "sweep-mark" ? scopedExperienceDataDir(dataDir, args) : dataDir, subcommand, args);
   if (command === "experience") return experienceCommand(dataDir, subcommand, args);
   if (command === "match") return matchCommand(dataDir, args);
+  if (command === "ui") return uiCommand(dataDir, args);
   if (command === "project") return projectCommand(dataDir, subcommand, args);
   if (command === "hook") return hookCommand(dataDir, subcommand, args);
   if (command === "uninstall") return uninstallCommand(dataDir, args);
   if (command === "eval") return evalCommand(dataDir, subcommand, args);
   if (command === "stats") return print(generateStats(dataDir, { persist: true }), args);
   throw new Error(unknownCommandMessage(command));
+}
+
+async function uiCommand(dataDir: string, args: ParsedArgs) {
+  const { flags } = args;
+  if (flags.host !== undefined && !["127.0.0.1", "localhost", "::1", "[::1]"].includes(flags.host)) {
+    throw new Error("ome ui only supports a loopback --host (listens on 127.0.0.1)");
+  }
+  const port = flags.port === undefined ? undefined : Number(flags.port);
+  if (port !== undefined && (!/^\d+$/.test(flags.port) || !Number.isInteger(port) || port > 65535)) {
+    throw new Error("--port must be an integer between 0 and 65535");
+  }
+  if (flags.cwd !== undefined && (typeof flags.cwd !== "string" || !flags.cwd.trim())) {
+    throw new Error("--cwd requires a directory path");
+  }
+  const cwd = path.resolve(flags.cwd ?? process.cwd());
+  const sessionRoots = {
+    codex: userIndexSourceRoot("codex", args, false),
+    claude: userIndexSourceRoot("claude", args, false),
+    grok: userIndexSourceRoot("grok", args, false),
+    omp: userIndexSourceRoot("omp", args, false),
+  };
+  const { server, ...info } = await startUiServer({ dataDir, cwd, port, sessionRoots });
+  const closed = once(server, "close");
+  const shutdown = () => {
+    if (!server.listening) return;
+    server.close();
+    server.closeIdleConnections?.();
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+  try {
+    const json = flags.json || flags.format === "json";
+    console.log(json ? JSON.stringify({ ok: true, ...info }) : `OME review workbench: ${info.url} (Ctrl+C to stop)`);
+    if (!json && !flags["no-open"] && (flags.open || (process.stdin.isTTY && process.stdout.isTTY))) openUiBrowser(info.url);
+    await closed;
+  } finally {
+    process.off("SIGINT", shutdown);
+    process.off("SIGTERM", shutdown);
+  }
+}
+
+function openUiBrowser(url: string) {
+  const [command, ...args] = process.platform === "darwin" ? ["open", url]
+    : process.platform === "win32" ? ["rundll32.exe", "url.dll,FileProtocolHandler", url] : ["xdg-open", url];
+  const browser = spawn(command, args, { detached: true, stdio: "ignore" });
+  browser.once("error", (error) => console.error(`Could not open the browser: ${error.message}`));
+  browser.unref();
 }
 
 function isVersionRequest(command: string, args: ParsedArgs) {
@@ -145,6 +204,7 @@ function printVersion(args: ParsedArgs) {
 }
 
 function doctorCommand(dataDir: string, args: ParsedArgs) {
+  if (args.flags["repair-locks"]) return print(repairLocks(dataDir, { yes: args.flags.yes === true }), args);
   const options = {
     codexHome: args.flags["codex-home"] ? path.resolve(args.flags["codex-home"]) : process.env.CODEX_HOME,
     claudeHome: args.flags["claude-home"] ? path.resolve(args.flags["claude-home"]) : undefined,
@@ -946,13 +1006,19 @@ function reflectCommand(dataDir: string, subcommand: string | undefined, args: P
       ok: true,
       runId,
       audit: audit || null,
-      candidates: writeCandidates(dataDir, runId, candidates, reflectAuditOptions(args, audit)),
+      candidates: writeCandidates(dataDir, runId, candidates, {
+        ...reflectAuditOptions(args, audit),
+        sweepBatch: args.flags["sweep-batch"],
+        strictAnchors: Boolean(args.flags["strict-anchors"]),
+        evidenceIndex: args.flags["strict-anchors"] && !args.flags["sweep-batch"]
+          ? (args.flags.index || args.flags["index-path"] ? readUserMessageIndex(userIndexPathArg(args)) : buildUserMessageIndex(userIndexSources(args).sources))
+          : undefined,
+      }),
     }), args);
   }
   if (subcommand === "add") {
     const runId = args.positionals[2];
     if (!runId || !args.flags.title || !args.flags.summary || !args.flags.rule) throw new Error("usage: ome reflect add <runId> --title <title> --summary <summary> --rule <markdown> --triggers <text> [--applies-to <phases>]");
-    const existing = getRetrospectiveRun(dataDir, runId).candidates;
     const audit = readReflectAuditInput(args);
     const candidate = candidateFromLesson(runId, {
       title: args.flags.title,
@@ -983,7 +1049,7 @@ function reflectCommand(dataDir: string, subcommand: string | undefined, args: P
       runId,
       audit: audit || null,
       candidate,
-      candidates: writeCandidates(dataDir, runId, [...existing, candidate], reflectAuditOptions(args, audit)),
+      candidates: addCandidateToRetrospective(dataDir, runId, candidate, reflectAuditOptions(args, audit)),
     }), args);
   }
   if (subcommand === "decide") {
@@ -1088,6 +1154,21 @@ function sourceCommand(dataDir: string, subcommand: string | undefined, args: Pa
   if (!subcommand || subcommand === "status") return print(inspectSourceState(dataDir), args);
   if (subcommand === "user-index") return print(userIndexCommand(dataDir, args), args);
   if (subcommand === "scan") return print(scanSource(dataDir, args), args);
+  if (subcommand === "sweep") {
+    const { sources, unavailableSources } = userIndexSources(args);
+    if (!sources.length) throw new Error("no sweep sources available: " + unavailableSources.join(", "));
+    const quietMinutes = args.flags["quiet-minutes"] === undefined ? undefined : Number(args.flags["quiet-minutes"]);
+    return print({ ...prepareSourceSweep(dataDir, sources, { quietMinutes }), unavailableSources }, args);
+  }
+  if (subcommand === "sweep-mark") {
+    const { batch, error } = args.flags;
+    const zero = args.flags["zero-candidates"] === true;
+    const audit = readReflectAuditInput(args);
+    if (typeof batch !== "string" || (zero ? error !== undefined || !audit : typeof error !== "string" || audit)) {
+      throw new Error("usage: ome source sweep-mark --batch <id> (--zero-candidates --audit-file <file> | --error <message>)");
+    }
+    return print(markSourceSweep(dataDir, batch, zero ? { audit } : { error }), args);
+  }
   if (subcommand === "clean") return print(cleanSources(dataDir, args), args);
   if (subcommand === "connect") {
     const source = args.positionals[2];
@@ -1097,7 +1178,7 @@ function sourceCommand(dataDir: string, subcommand: string | undefined, args: Pa
     const config = loadConfig(dataDir);
     return print(saveConfig(dataDir, { ...config, sources: { ...config.sources, spool: { mode } } }), args);
   }
-  throw new Error("usage: ome source status|user-index build|user-index search|user-index show|user-index markers|scan codex|scan spool|clean|connect spool");
+  throw new Error("usage: ome source status|user-index build|user-index search|user-index show|user-index markers|sweep|sweep-mark|scan codex|scan spool|clean|connect spool");
 }
 
 function userIndexCommand(dataDir: string, args: ParsedArgs) {
@@ -1207,12 +1288,12 @@ function userIndexProviders(args: ParsedArgs): UserIndexProviderName[] {
   const raw = String(args.flags.provider || args.flags.providers || "all");
   const values = raw.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean);
   if (!values.length || values.some((item) => ["none", "skip", "no", "off"].includes(item))) return [];
-  if (values.some((item) => ["all", "both"].includes(item))) return ["codex", "claude", "grok"];
+  if (values.some((item) => ["all", "both"].includes(item))) return [...USER_INDEX_PROVIDERS];
   const normalized = values.map((item) => {
     if (item === "codex") return "codex";
     if (["claude", "cloud"].includes(item)) return "claude";
-    if (item === "grok") return "grok";
-    throw new Error(`unsupported user-index provider: ${item}; use codex, claude, grok, or all`);
+    if (item === "grok" || item === "omp") return item;
+    throw new Error(`unsupported user-index provider: ${item}; use codex, claude, grok, omp, or all`);
   });
   return Array.from(new Set(normalized)) as UserIndexProviderName[];
 }
@@ -1236,6 +1317,7 @@ function grokHome(args: ParsedArgs) {
 function userIndexSourceRoot(provider: UserIndexProviderName, args: ParsedArgs, allowGenericSessions: boolean): string {
   if (provider === "claude") return claudeSessionsDir(args, allowGenericSessions);
   if (provider === "grok") return grokSessionsDir(args, allowGenericSessions);
+  if (provider === "omp") return path.resolve(String(args.flags["omp-sessions"] || (allowGenericSessions ? args.flags.sessions : "") || path.join(resolveOmpHome(ompHome(args)), "sessions")));
   return codexSessionsDir(args, allowGenericSessions);
 }
 
@@ -1264,6 +1346,16 @@ function scanSource(dataDir: string, args: ParsedArgs) {
 
 function cleanSources(dataDir: string, args: ParsedArgs) {
   const dryRun = !args.flags.yes || Boolean(args.flags["dry-run"]);
+  if (args.flags["prune-missing"] !== undefined) {
+    if (args.flags["prune-missing"] !== true) throw new Error("--prune-missing is a flag without a value");
+    return pruneMissingSources(dataDir, {
+      cwd: args.flags.cwd,
+      knownProjectRoots: args.flags["project-root"],
+      dryRun,
+      yes: args.flags.yes === true,
+      confirmUncheckedProjects: args.flags["confirm-unchecked-projects"] === true,
+    });
+  }
   const compact = compactSessionIndex(dataDir, { dryRun, dropSummaries: true });
   const prune = pruneMaterializedSessions(dataDir, { dryRun, yes: !dryRun });
   return {
@@ -1376,7 +1468,8 @@ function experienceCommand(dataDir: string, subcommand: string | undefined, args
     const libraries = targetDataDir === dataDir
       ? stack.libraries
       : stack.libraries.filter((library) => library.scope === "project");
-    return print(baselineStatus(libraries, baselineOptionsFromConfig(loadConfig(dataDir).retrieval)), args);
+    const options = baselineOptionsFromConfig(loadConfig(dataDir).retrieval);
+    return print(baselineStatus(libraries, options, stack.projectContext), args);
   }
   throw new Error("usage: ome experience list|show|enable|archive|baseline|migrate-legacy");
 }
@@ -1660,6 +1753,9 @@ function renderInitResult(record: Record<string, any>): string {
 }
 
 function renderDoctorResult(record: Record<string, any>): string {
+  if (Array.isArray(record.residual)) {
+    return [record.dryRun ? "Offline lock repair preview" : "Offline lock repair complete", ...(record.dryRun ? record.residual : record.removed), jsonHint()].join("\n");
+  }
   const doctor = asRecord(record.doctor || record);
   const lines = [
     `Health check: ${doctor.ok ? "OK" : "Needs attention"}`,
@@ -1719,6 +1815,12 @@ function renderConfigResult(record: Record<string, any>, subcommand: string): st
 }
 
 function renderSourceResult(record: Record<string, any>, subcommand: string): string {
+  if (subcommand === "sweep" || subcommand === "sweep-mark") {
+    return [`Sweep ${record.batchId} (${record.status})`, `Sessions: ${record.slices.length}`, record.error, jsonHint()].filter(Boolean).join("\n");
+  }
+  if (subcommand === "clean" && Array.isArray(record.checkedLibraries)) {
+    return [`Missing source pointers ${record.dryRun ? "preview" : "pruned"}`, `Protected: ${record.protectedMissing}, eligible: ${record.candidates}, removed: ${record.removed}`, ...record.checkedLibraries, record.warning, jsonHint()].join("\n");
+  }
   if (!subcommand || subcommand === "status") {
     const spool = asRecord(record.spool);
     const sourceIndex = asRecord(record.sourceIndex);
@@ -2137,14 +2239,17 @@ function parseArgs(argv: string[]): ParsedArgs {
       const key = token.slice(2);
       const eq = key.indexOf("=");
       if (eq !== -1) {
-        flags[key.slice(0, eq)] = key.slice(eq + 1);
+        const name = key.slice(0, eq);
+        const value = key.slice(eq + 1);
+        flags[name] = name === "project-root" ? [...(flags[name] ?? []), value] : value;
         continue;
       }
       const next = argv[index + 1];
       if (next && !next.startsWith("--")) {
-        flags[key] = next;
+        flags[key] = key === "project-root" ? [...(flags[key] ?? []), next] : next;
         index += 1;
       } else {
+        if (key === "project-root") throw new Error("--project-root requires a directory");
         flags[key] = true;
       }
     } else if (/^-[A-Za-z]+$/.test(token)) {
@@ -2174,8 +2279,12 @@ Core commands:
   ome config get|preview|set
   ome semantic install|status|index [--cwd <path>] [--json]
   ome source status|user-index build|user-index search|user-index show|user-index markers|scan codex|scan spool|clean|connect spool
+  ome source sweep [--provider codex|claude|grok|omp|all] [--quiet-minutes <n>] [--json]
+  ome source sweep-mark --batch <id> (--zero-candidates --audit-file <file> | --error <message>)
+  ome doctor --repair-locks [--yes]
   ome reflect start [--focus <text>]
   ome reflect list|show|add|candidates|decide|apply|resume|verify-evidence
+  ome ui [--port <n>] [--cwd <path>] [--open|--no-open] [--json]
   ome experience list|show|enable|archive|baseline|migrate-legacy
   ome project init|status
   ome eval recall --suite <file>

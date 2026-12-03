@@ -20,7 +20,7 @@ import {
 import { sanitizeProjectContext } from "../../core/src/project-context.js";
 import {
   matchCardEntriesDetailed,
-  renderAdditionalContext,
+  buildContextPlan,
   buildRecallMenuFromCandidates,
   shouldOfferRecallMenu,
   type RetrievalCandidateDiagnostic,
@@ -86,7 +86,7 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
       },
     });
     const matches = retrieval.matches;
-    const matchedContext = renderAdditionalContext(matches, {
+    const { additionalContext: matchedContext, renderedCardIds } = buildContextPlan(matches, {
       maxChars: config.retrieval.additionalContextMaxChars,
     });
     const menuConfig = config.retrieval.menu;
@@ -96,6 +96,7 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
       ? buildRecallMenuFromCandidates(retrieval.diagnostics.candidates, prompt, {
           maxCards: menuConfig.maxCards,
           maxChars: menuConfig.maxChars,
+          renderedCardIds,
         })
       : { text: "", cardIds: [], chars: 0, available: 0 };
     const menuReason = !menuConfig.enabled
@@ -109,9 +110,6 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
     // the standing baseline. None may evict another channel.
     const additionalContext = [matchedContext, menu.text, baseline.text].filter(Boolean).join("\n\n");
     const selectedCards = matches.map((match) => scoredCardTelemetry(match));
-    // Only the matched block proves a matched card was rendered. A baseline rule
-    // may legitimately contain the same `ome experience show ...` command.
-    const renderedCardIds = detectRenderedCardIds(matches, matchedContext);
     const cardSetFingerprint = buildCardSetFingerprint(cards);
     const globalCardSetFingerprint = buildCardSetFingerprint(
       cards.filter((card) => (card.libraryScope || "global") === "global"),
@@ -285,16 +283,6 @@ function scoredCardTelemetry(match: ReturnType<typeof matchCardEntriesDetailed>[
     rejectionReason: null,
     reasons: match.reasons,
   };
-}
-
-function detectRenderedCardIds(
-  matches: ReturnType<typeof matchCardEntriesDetailed>["matches"],
-  additionalContext: string,
-): string[] {
-  if (!additionalContext) return [];
-  return matches
-    .filter((match) => additionalContext.includes(`ome experience show ${match.card.id} `))
-    .map((match) => match.card.id);
 }
 
 function sanitizeLibraryWarning(warning: string, dataDir: string): string {

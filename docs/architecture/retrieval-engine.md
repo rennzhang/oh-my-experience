@@ -90,9 +90,9 @@ data directory; any read or write failure delivers instead of suppressing.
 - **L1 low-confidence index**: when nothing matches, or the top score is below
   `minScore + scoreMargin`, the hook renders a compact index of relevant active
   cards (`id`, title, one-line summary) within `retrieval.menu.maxChars`.
-  Relevance means a weak hit, a domain-token match, or an operation-phase match;
-  hard-gate rejects are excluded. The model decides whether a card applies and
-  fetches the rule with `ome experience show`.
+  A weak hit or domain-token match is required. Operation phases only affect
+  ranking. Hard-gate rejects and already-rendered matches are excluded.
+  The heading and one-line entries share the menu budget.
   This channel is not admission: it does not change `matched`,
   `renderedCardIds`, precision, or abstention, and it has its own budget.
 - **L2 baseline**: scheduled standing rules, independent of matching.

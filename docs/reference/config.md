@@ -91,13 +91,11 @@ lists membership and current budget usage.
 `retrieval.menu` is the low-confidence recall index. When enabled, a turn with
 no match, or a top match below `minScore + scoreMargin`, also receives a compact
 index of *relevant* active cards (`id`, title, one-line summary). A card enters
-only when it is a weak hit, shares the query domain token, or matches the
-operation phase; hard-gate rejects never enter. It is a model-facing fallback,
-not an admission gate: the model decides whether a card applies and fetches its
-rule with `ome experience show <id> --section rule`. The menu has its own
-`maxChars` budget, truncates a description before dropping a relevant card, and
-does not evict matched cards or baseline cards. Leave it disabled when every
-host model already has a strong trigger vocabulary.
+only when it is a weak hit or shares a query domain token. Operation phases
+only affect ranking. Hard-gate rejects and already-rendered matches are
+excluded. The model can fetch an applicable rule with the
+`ome experience show <id> --section rule` command in the heading. The menu's
+own `maxChars` budget covers the entire output, including the heading.
 
 `retrieval.semantic` adds local semantic candidates to the existing recall
 pipeline. It is disabled by default; older config files receive these defaults

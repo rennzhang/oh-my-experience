@@ -116,6 +116,7 @@ export function serializeCard(card: ExperienceCard): string {
     ...(parsed.sources.length ? { sources: [...parsed.sources] } : {}),
     ...(parsed.origin && parsed.origin.createdBy !== "manual" ? { origin: parsed.origin } : {}),
     ...(parsed.sourceRefs.length ? { source_refs: parsed.sourceRefs } : {}),
+    ...(parsed.evidenceAnchors?.length ? { evidence_anchors: parsed.evidenceAnchors } : {}),
     ...(parsed.language !== "auto" ? { language: parsed.language } : {}),
     ...(parsed.archivedReason ? { archived_reason: parsed.archivedReason } : {}),
   });
@@ -158,6 +159,7 @@ export function parseCardMarkdown(text: string): ExperienceCard {
     sources: toArray(data.sources),
     origin: data.origin || {},
     sourceRefs: parseSourceRefs(data.source_refs || data.sourceRefs),
+    evidenceAnchors: data.evidence_anchors,
     body,
     createdAt: nowIso(),
     updatedAt: nowIso(),
@@ -228,7 +230,7 @@ export function migrateLegacyCards(dataDir: string, options: { backup?: boolean;
     const warnings = activeInspection.issues.length
       ? [`active index was not rebuilt because ${activeInspection.issues.length} active card(s) are still invalid`]
       : [];
-    if (!activeInspection.issues.length) rebuildCardIndex(dataDir);
+    if (!activeInspection.issues.length) rebuildCardIndexLocked(dataDir);
     operationLog(dataDir, "cards.migrateLegacy", { backup: Boolean(options.backup), migrated: migrated.map((item) => item.id), skipped: plans.skipped.length });
     return { ok: true, dryRun: false, backup: Boolean(options.backup), backups, migrated, skipped: plans.skipped, warnings };
   });
@@ -295,6 +297,10 @@ export function getCard(dataDir: string, id: string): ExperienceCard {
 }
 
 export function writeCard(dataDir: string, card: ExperienceCard | Record<string, any>): ExperienceCard {
+  return withLock(dataDir, "cards", () => writeCardLocked(dataDir, card));
+}
+
+export function writeCardLocked(dataDir: string, card: ExperienceCard | Record<string, any>): ExperienceCard {
   const input = ExperienceCardSchema.parse(card);
   const parsed = ExperienceCardSchema.parse({
     ...input,
@@ -303,36 +309,38 @@ export function writeCard(dataDir: string, card: ExperienceCard | Record<string,
   const target = cardPath(dataDir, parsed.status, parsed.id);
   backupFile(dataDir, target, `card-${parsed.id}`);
   writeTextAtomic(target, serializeCard(parsed), dataDir);
-  if (parsed.status === "active") rebuildCardIndex(dataDir);
+  if (parsed.status === "active") rebuildCardIndexLocked(dataDir);
   operationLog(dataDir, "card.write", { id: parsed.id, status: parsed.status });
   return parsed;
 }
 
 export function updateCard(dataDir: string, id: string, patch: Record<string, any>): ExperienceCard {
-  return withLock(dataDir, "cards", () => {
-    const source = findCardPath(dataDir, id);
-    if (!source) throw new Error(`card not found: ${id}`);
-    const current = readCardFile(source);
-    const next = ExperienceCardSchema.parse({
-      ...current,
-      ...pickCardPatch(patch),
-      id: current.id,
-      status: current.status,
-      updatedAt: nowIso(),
-    });
-    const rendered = ExperienceCardSchema.parse({ ...next, body: renderCardBody(next) });
-    backupFile(dataDir, source, `card-${id}`);
-    writeTextAtomic(source, serializeCard(rendered), dataDir);
-    if (rendered.status === "active") rebuildCardIndex(dataDir);
-    operationLog(dataDir, "card.update", { id });
-    return rendered;
-  });
+  return withLock(dataDir, "cards", () => updateCardLocked(dataDir, id, patch));
+}
+
+export function updateCardLocked(dataDir: string, id: string, patch: Record<string, any>): ExperienceCard {
+  const source = findCardPath(dataDir, id);
+  if (!source) throw new Error(`card not found: ${id}`);
+  const next = patchCard(readCardFile(source), patch);
+  const rendered = ExperienceCardSchema.parse({ ...next, body: renderCardBody(next) });
+  backupFile(dataDir, source, `card-${id}`);
+  writeTextAtomic(source, serializeCard(rendered), dataDir);
+  if (rendered.status === "active") rebuildCardIndexLocked(dataDir);
+  operationLog(dataDir, "card.update", { id });
+  return rendered;
+}
+
+export function patchCard(card: ExperienceCard, patch: Record<string, any>): ExperienceCard {
+  return ExperienceCardSchema.parse({ ...card, ...pickCardPatch(patch), updatedAt: nowIso() });
 }
 
 export function createDraftFromCandidate(dataDir: string, candidate: RetrospectiveCandidate, sourceRunId: string): ExperienceCard {
-  const id = slugify(candidate.id || candidate.title);
+  return withLock(dataDir, "cards", () => createDraftFromCandidateLocked(dataDir, candidate, sourceRunId));
+}
+
+export function createDraftFromCandidateLocked(dataDir: string, candidate: RetrospectiveCandidate, sourceRunId: string, id = slugify(candidate.id || candidate.title)): ExperienceCard {
   const now = nowIso();
-  return writeCard(dataDir, {
+  return writeCardLocked(dataDir, {
     id,
     status: "draft",
     title: candidate.title,
@@ -351,9 +359,12 @@ export function createDraftFromCandidate(dataDir: string, candidate: Retrospecti
     recallPolicy: candidate.recallPolicy,
     risk: candidate.risk,
     sources: [`retrospective:${sourceRunId}`],
-    origin: candidate.origin.adapter === "unknown"
-      ? { adapter: "manual", agent: "unknown", createdBy: "retrospective" }
-      : { ...candidate.origin, createdBy: "retrospective" },
+    origin: {
+      ...candidate.origin,
+      adapter: candidate.origin.adapter === "unknown" ? "manual" : candidate.origin.adapter,
+      createdBy: "retrospective", runId: sourceRunId, candidateId: candidate.id,
+    },
+    evidenceAnchors: candidate.evidenceAnchors,
     sourceRefs: [
       { type: "retrospective", ref: sourceRunId },
       ...candidate.sourceRefs,
@@ -364,15 +375,18 @@ export function createDraftFromCandidate(dataDir: string, candidate: Retrospecti
 }
 
 export function ensureStarterCards(dataDir: string): ExperienceCard[] {
+  return withLock(dataDir, "cards", () => ensureStarterCardsLocked(dataDir));
+}
+
+export function ensureStarterCardsLocked(dataDir: string): ExperienceCard[] {
   const marker = path.join(layout(dataDir).indexes, "starter.json");
   const state = readJson<{ removedAt?: string } | null>(marker, null);
   if (state?.removedAt) return [];
   const created: ExperienceCard[] = [];
   for (const starter of starterCardDefinitions()) {
     if (findCardPath(dataDir, starter.id)) continue;
-    created.push(writeCard(dataDir, starter));
+    created.push(writeCardLocked(dataDir, starter));
   }
-  if (created.length) rebuildCardIndex(dataDir);
   if (!fs.existsSync(marker)) writeJsonAtomic(marker, { installedAt: nowIso(), ids: starterCardDefinitions().map((card) => card.id) }, dataDir);
   return created;
 }
@@ -393,7 +407,7 @@ export function removeStarterCards(dataDir: string): { ok: true; removed: string
       fs.rmSync(source);
       removed.push(card.id);
     }
-    rebuildCardIndex(dataDir);
+    rebuildCardIndexLocked(dataDir);
     writeJsonAtomic(path.join(layout(dataDir).indexes, "starter.json"), { removedAt: nowIso(), removed }, dataDir);
     operationLog(dataDir, "starter.remove", { removed });
     return { ok: true, removed };
@@ -513,30 +527,30 @@ function starterCardDefinitions(): ExperienceCard[] {
 }
 
 export function promoteDraft(dataDir: string, id: string): ExperienceCard {
-  return withLock(dataDir, "cards", () => {
-    const source = cardPath(dataDir, "draft", id);
-    const target = cardPath(dataDir, "active", id);
-    if (!fs.existsSync(source)) throw new Error(`draft card not found: ${id}`);
-    if (fs.existsSync(target)) throw new Error(`active card already exists: ${id}`);
-    const card = readCardFile(source);
-    const signalValidation = validateSignalIds([
-      ...card.requiredSignals,
-      ...card.requiredAllSignals,
-      ...card.blockedSignals,
-    ]);
-    if (!signalValidation.ok) {
-      throw new Error(`draft card references unknown signal ids: ${signalValidation.unknown.join(", ")}`);
-    }
-    const triggerContract = validateTriggerSignalContract(card);
-    if (!triggerContract.ok) throw new TriggerSignalContractError(triggerContract);
-    const next = ExperienceCardSchema.parse({ ...card, status: "active", updatedAt: nowIso() });
-    const rendered = ExperienceCardSchema.parse({ ...next, body: renderCardBody(next) });
-    writeTextAtomic(target, serializeCard(rendered), dataDir);
-    fs.rmSync(source);
-    rebuildCardIndex(dataDir);
-    operationLog(dataDir, "card.enable", { id });
-    return rendered;
-  });
+  return withLock(dataDir, "cards", () => promoteDraftLocked(dataDir, id));
+}
+
+export function promoteDraftLocked(dataDir: string, id: string): ExperienceCard {
+  const source = cardPath(dataDir, "draft", id);
+  const target = cardPath(dataDir, "active", id);
+  if (!fs.existsSync(source)) throw new Error(`draft card not found: ${id}`);
+  if (fs.existsSync(target)) throw new Error(`active card already exists: ${id}`);
+  const card = readCardFile(source);
+  validateDraftForEnable(card);
+  const next = ExperienceCardSchema.parse({ ...card, status: "active", updatedAt: nowIso() });
+  const rendered = ExperienceCardSchema.parse({ ...next, body: renderCardBody(next) });
+  writeTextAtomic(target, serializeCard(rendered), dataDir);
+  fs.rmSync(source);
+  rebuildCardIndexLocked(dataDir);
+  operationLog(dataDir, "card.enable", { id });
+  return rendered;
+}
+
+export function validateDraftForEnable(card: ExperienceCard): void {
+  const signals = validateSignalIds([...card.requiredSignals, ...card.requiredAllSignals, ...card.blockedSignals]);
+  if (!signals.ok) throw new Error(`draft card references unknown signal ids: ${signals.unknown.join(", ")}`);
+  const contract = validateTriggerSignalContract(card);
+  if (!contract.ok) throw new TriggerSignalContractError(contract);
 }
 
 export function archiveCard(dataDir: string, id: string, reason = "archived"): ExperienceCard {
@@ -550,13 +564,17 @@ export function archiveCard(dataDir: string, id: string, reason = "archived"): E
     const rendered = ExperienceCardSchema.parse({ ...next, body: renderCardBody(next) });
     writeTextAtomic(cardPath(dataDir, "archived", id), serializeCard(rendered), dataDir);
     fs.rmSync(source);
-    rebuildCardIndex(dataDir);
+    rebuildCardIndexLocked(dataDir);
     operationLog(dataDir, "card.archive", { id, reason });
     return rendered;
   });
 }
 
 export function rebuildCardIndex(dataDir: string): CardIndex {
+  return withLock(dataDir, "cards", () => rebuildCardIndexLocked(dataDir));
+}
+
+export function rebuildCardIndexLocked(dataDir: string): CardIndex {
   const { index } = buildTolerantCardIndex(dataDir);
   backupFile(dataDir, layout(dataDir).experienceIndex, "experiences-index");
   writeJsonAtomic(layout(dataDir).experienceIndex, index, dataDir);

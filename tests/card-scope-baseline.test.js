@@ -331,6 +331,40 @@ test("project baseline card wins over the global card with the same id", async (
   assert.equal(text.match(/\(shared-rule\)/g).length, 1);
 });
 
+test("baseline delivery and status filter project scope and exclusions before resolving duplicates", async () => {
+  const dataDir = tmpDir("baseline-applicability");
+  const schoolroom = tmpDir("baseline-schoolroom");
+  const other = tmpDir("baseline-other");
+  for (const [root, name] of [[schoolroom, "schoolroom"], [other, "other-project"]]) {
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name }));
+  }
+  initializeDataDir({ dataDir });
+  removeStarterCards(dataDir);
+  const otherLibrary = initializeProjectLibrary(other).projectLibrary;
+  const applicability = { level: "project", projectKey: "schoolroom" };
+  writeCard(dataDir, baseCard("shared-baseline", { baseline: true, rule: "Global wording." }));
+  writeCard(dataDir, baseCard("schoolroom-only", { baseline: true, applicability }));
+  writeCard(dataDir, baseCard("excluded-in-schoolroom", {
+    baseline: true,
+    applicability: { level: "global", excludeProjects: ["schoolroom"] },
+  }));
+  writeCard(otherLibrary, baseCard("shared-baseline", { baseline: true, applicability, rule: "Scoped wording." }));
+
+  for (const [cwd, expected] of [
+    [schoolroom, ["schoolroom-only", "shared-baseline"]],
+    [other, ["excluded-in-schoolroom", "shared-baseline"]],
+  ]) {
+    const output = await runHook({ dataDir, input: { prompt: "unrelated question", cwd, session_id: "same-session" } });
+    const event = JSON.parse(fs.readFileSync(layout(dataDir).events, "utf8").trim().split("\n").at(-1));
+    assert.deepEqual(event.baseline.deliveredCardIds, expected);
+    assert.match(output.hookSpecificOutput.additionalContext, /Global wording\./);
+    assert.doesNotMatch(output.hookSpecificOutput.additionalContext, /Scoped wording\./);
+    const stack = resolveLibraryStack(dataDir, cwd);
+    assert.deepEqual(baselineStatus(stack.libraries, baselineOptionsFromConfig(null), stack.projectContext)
+      .cards.map((card) => card.id), expected);
+  }
+});
+
 test("doctor warns about an oversized or too large baseline set", () => {
   const dataDir = tmpDir("baseline-doctor");
   initializeDataDir({ dataDir });

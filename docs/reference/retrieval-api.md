@@ -279,15 +279,12 @@ variant so it reuses the scores it already computed.
 The hook enables it only when `retrieval.menu.enabled` is true and either no
 card passed admission or the top match is below
 `minScore + retrieval.menu.scoreMargin`. Candidates are filtered before
-rendering: a weak hit (admitted card or nonzero evidence score), a domain-token
-match on `category`, or an operation-phase match between the prompt intent and
-`applies_to`. Hard-gate rejects (negative triggers, blocked/required signals,
-intent exclusions) never enter. Each entry is rendered as
-`[field · operation phases] title (id)` followed by a description line;
-`未标注` means the card has no `applies_to` annotation yet. The model must fetch
-the rule with `ome experience show <id> --section rule` when a card applies. The
-menu has its own `maxChars` budget: a long description is truncated to fit; only
-a card whose header cannot fit is omitted.
+rendering: an admitted card, a nonzero evidence score, or a domain-token match
+on `category` is required. Operation phases only affect ranking. Hard-gate
+rejects and cards already rendered as matches are excluded. Each entry is one
+line with the title, a short applicability excerpt, and the card ID. The
+heading provides `ome experience show <id> --section rule` once. The menu's
+`maxChars` budget includes the heading, separators, and entries.
 
 The menu is not a match: `matched`, `selectionStage`, `renderedCardIds`, and
 precision/abstention metrics remain unchanged. Hook telemetry records it in the

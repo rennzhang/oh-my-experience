@@ -44,8 +44,7 @@ hook 和对应 skill。`--no-hook` 只初始化或更新经验库，不安装 ho
 
 OMP 使用 `ome init --provider omp`。初始化、hook status、doctor 和卸载均支持
 `--omp-home <Agent目录>`；`--provider all` 包含 OMP。目录和 profile 规则见
-[OMP 配置](../guides/setup.md#omp-ohmypi)。此支持针对 OMP hook，
-不表示新增了 OMP 历史会话扫描器。
+[OMP 配置](../guides/setup.md#omp-ohmypi)。OMP 历史会话可通过 `source user-index` 和 `source sweep` 读取。
 
 Antigravity CLI 用 `ome init --provider agy` 接入。OME 会在
 `~/.gemini/config/hooks.json` 添加 `PreInvocation` hook，并将 skill 安装到
@@ -79,23 +78,32 @@ ome source user-index build --provider all --no-record-sources
 ome source user-index search "browser validation" --index <file>
 ome source user-index show <hit-id> --index <file> --context 4
 ome source user-index markers --index <file>
+ome source user-index build --provider omp --omp-sessions <dir>
+ome source sweep --provider all --quiet-minutes 15 --json
+ome source sweep-mark --batch <id> --zero-candidates --audit-file <audit.json>
+ome source sweep-mark --batch <id> --error "source access failed"
 ome source scan codex --sessions <dir>
 ome source scan spool --limit 20
 ome source scan spool --query "browser validation" --source codex
 ome source scan spool --query "browser validation" --max-session-bytes 4194304
 ome source clean
 ome source clean --yes
+ome source clean --prune-missing --project-root <dir> --yes --confirm-unchecked-projects
 ome source connect spool --mode ask
 ome source connect spool --mode enabled
 ```
 
-`ome source user-index` 是复盘用的原生证据工作台。它从 Codex、Claude 和 Grok 会话文件构建临时 user-only 索引，支持多次词面搜索，并围绕命中回放原始上下文供 Agent 判断。它不会生成经验卡，索引本身始终是临时的。
+`ome source user-index` 是复盘用的原生证据工作台。它从 Codex、Claude、Grok 和 OMP 会话文件构建临时 user-only 索引，支持词面搜索和原文上下文回放。
 
 构建时会先过滤各 provider 的噪音，并按来源报告丢弃了什么：记在 user 角色下的 tool result、subagent 记录、只有注入包裹层的消息、provider 生成的打断标记，以及被整体跳过的无人值守会话和子代理会话。它还会把覆盖到的会话作为 pointer 写入长期会话目录，给下一次复盘留下真实水位线；只写 pointer，不写消息正文。确实不想留痕时用 `--no-record-sources`。
 
 `ome source user-index markers` 穷举结构性痛点标记（用户打断、拒绝工具调用、重复发同一条消息），并返回最近的用户消息 id 供回放。
 
 Spool 是可选能力。Spool 不可用时，Codex/Claude 原生 user-index 和本地召回仍然可用。来源扫描只写 pointer index，不复制原始完整会话。`ome source clean` 默认 dry-run，`--yes` 才真正清掉历史 summary 和 materialized 标记。
+
+`source sweep` 按物理字节水位读取已完整写入的 JSONL 记录。默认读取当前 OMP profile 的 `sessions` 目录。用同一 `--scope` 准备和提交批次。候选通过 `reflect candidates --sweep-batch <id>` 提交，或在完整审计发现零候选时执行 `sweep-mark --zero-candidates`。中断后用相同候选和审计重跑同一批次。失败可用 `sweep-mark --error` 记录，水位保持原状。
+
+`--prune-missing` 预览失效指针，可重复传 `--project-root` 受检项目。显式同时传 `--yes` 和 `--confirm-unchecked-projects` 才删除。未受检项目仍可能引用这些指针。
 
 Spool 扫描遇到 `spool show --json` 输出过大的会话会跳过。优先缩小 query；如果确认这个大会话值得索引，再显式提高 `--max-session-bytes`。
 
@@ -113,6 +121,8 @@ ome reflect add <run-id> --title "无设计稿 UI 打磨" --summary "..." --rule
 ome reflect candidates <run-id> --from-file <file>
 ome reflect candidates <run-id> --scope project --from-file <file>
 ome reflect candidates <run-id> --from-file <file> --audit-file <audit.json>
+ome reflect candidates <run-id> --from-file <file> --strict-anchors --index <index-file>
+ome reflect candidates <run-id> --from-file <file> --sweep-batch <id>
 ome reflect verify-evidence <run-id> --index <index-file>
 ome reflect decide <run-id> <candidate-id> --action approve --category "Product UI"
 ome reflect apply <run-id> --dry-run
@@ -124,12 +134,28 @@ ome reflect apply <run-id>
 但会话被轮转掉、或者作者引用时省略了中间内容也会落到这一类，所以它是"回去核对来源"的提示，
 不是判定引文造假。
 
+严格写入要求每条 `[direct|provider:sessionId]` 引文都能从同一条用户消息取证。候选 `evidenceAnchors` 提供 `provider`、`sessionId`、`messageId`（交付消息的 `id`）、`contentHash`、`quote`，可附 `lineHint`。Sweep 提交必须带完整审计。
+
 `ome reflect start --focus <text>` 只是本次分析镜头。除非用户明确限制来源集合，否则它不能缩小来源覆盖、跳过 source audit 或降低证据标准。
 
 `ome reflect candidates` 写入候选前必须带 source audit。只有明确接受不完整审计时才使用 `--allow-incomplete-audit`；生成的经验草稿审批会显示审计不完整。
 
 需要把复盘候选、draft 和经验草稿审批文件写入当前项目的 `.oh-my-experience/` 时，加
 `--scope project`。
+
+## 本地审核台
+
+```bash
+ome ui [--port <n>] [--cwd <path>] [--open|--no-open] [--json]
+```
+
+审核候选和草稿，回看与原会话匹配的引文前后文，或预演词法召回（不写事件、不运行语义模型）。
+审核支持存草稿、批准并启用、跳过及撤销、归档。已有合并决定通过 `ome reflect apply` 执行。
+`--cwd` 指定项目上下文，已初始化的项目库可与全局库切换。
+
+服务只监听 `127.0.0.1`，默认端口 `4587`，`--port 0` 自动选端口。交互终端默认尝试打开浏览器，
+`--no-open` 和 `--json` 禁止打开。JSON 模式输出一行启动信息，包含 `ok`、`url`、`host`、`port`、`cwd`。
+按 Ctrl+C 或发送 SIGTERM 关闭服务。
 
 ## 项目经验库
 
@@ -209,6 +235,7 @@ ome eval recall --compare before.json after.json
 ```bash
 ome doctor
 ome doctor --repair-index
+ome doctor --repair-locks [--yes]
 ome hook status
 ome hook run
 ome stats
@@ -218,6 +245,8 @@ which -a ome
 ```
 
 `ome doctor` 检查 dataDir 可写性、配置 schema、卡片生命周期完整性、active 索引一致性、reflect 状态、hook 状态、事件 JSONL、包运行时要求，以及 PATH 中冲突的 `ome` 二进制。无效 active 或 draft 卡是错误；无效 archived 卡只作为治理 warning 暴露，因为 archived 只是历史，不会进入运行时召回。
+
+升级锁格式前，先停掉同一数据目录上的 CLI、hook 和定时任务。运行 `ome doctor --repair-locks` 查看残留锁，加 `--yes` 才清除。任何持有者仍存活都会中止修复。修复后再启动新版写入端。
 
 `ome hook run` 是已安装 Codex、Claude、Cursor、OMP 和 Antigravity CLI hook 使用的 runtime 入口。日常通过 `ome init` 配置。
 

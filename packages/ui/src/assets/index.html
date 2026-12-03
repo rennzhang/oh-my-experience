@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="ome-token" content="">
+  <title>OME · 经验审核台</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+            <rect x="2.2" y="3.2" width="15.6" height="13.6" rx="3.4" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M5.6 8.1h8.8M5.6 11.9h5.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-name">OME</span>
+      </div>
+      <div id="scopeSwitch" class="scope-switch" role="group" aria-label="目标经验库"></div>
+    </div>
+
+    <nav class="seg" role="tablist" aria-label="视图切换">
+      <button type="button" class="seg-btn on" role="tab" aria-selected="true" data-tab="pending">
+        <span>待确认</span>
+        <span class="seg-count" id="pendingCount">0</span>
+      </button>
+      <button type="button" class="seg-btn" role="tab" aria-selected="false" data-tab="active">
+        <span>使用中</span>
+        <span class="seg-count" id="activeCount">0</span>
+      </button>
+    </nav>
+
+    <div class="topbar-right">
+      <div class="sweep-summary" id="sweepSummary" title="最近一次增量扫描状态">尚未扫描</div>
+    </div>
+  </header>
+
+  <div id="issuesBanner" class="global-banner banner-warn" hidden role="alert"></div>
+
+  <div class="workbench" id="workbench">
+    <aside class="list-pane" aria-label="经验列表">
+      <div class="pane-controls">
+        <div class="search-wrap">
+          <svg class="search-ic" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M10.5 10.5 13.8 13.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <input id="searchInput" type="search" placeholder="搜索标题、摘要或触发词…" aria-label="搜索经验">
+        </div>
+        <div class="filter-row">
+          <div id="subfilterGroup" class="subfilter-group" role="group" aria-label="子状态筛选"></div>
+          <label class="select-compact">
+            <span class="sr-only">来源筛选</span>
+            <select id="providerFilter" aria-label="来源与相似筛选">
+              <option value="all">全部来源</option>
+              <option value="omp">omp</option>
+              <option value="codex">codex</option>
+              <option value="claude">claude</option>
+              <option value="grok">grok</option>
+              <option value="similar">有相似卡</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div id="listItems" class="list-scroll" role="list" aria-live="polite"></div>
+    </aside>
+
+    <main class="detail-pane" id="detailPane" aria-live="polite"></main>
+  </div>
+
+  <div id="toast" class="toast" hidden role="status" aria-live="polite">
+    <span id="toastText"></span>
+    <button type="button" id="toastUndo" class="btn-link" hidden>撤销跳过</button>
+    <button type="button" id="toastClose" class="btn-icon" aria-label="关闭提示">×</button>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -48,8 +48,9 @@ export function defaultConfigHome(env: NodeJS.ProcessEnv = process.env): string 
 }
 
 export function layout(dataDir: string) {
-  const lockRoot = path.join(os.tmpdir(), "oh-my-experience-locks", hashText(path.resolve(dataDir)).slice(0, 16));
-  const backupRoot = path.join(os.tmpdir(), "oh-my-experience-backups", hashText(path.resolve(dataDir)).slice(0, 16));
+  const key = hashText(resolveInsideRealpath(dataDir)).slice(0, 16);
+  const lockRoot = path.join(os.tmpdir(), "oh-my-experience-locks", key);
+  const backupRoot = path.join(os.tmpdir(), "oh-my-experience-backups", key);
   return {
     root: dataDir,
     config: path.join(dataDir, "config.json"),
@@ -60,6 +61,8 @@ export function layout(dataDir: string) {
     retrospectives: path.join(dataDir, "retrospectives"),
     indexes: path.join(dataDir, "indexes"),
     state: path.join(dataDir, "state"),
+    sweepState: path.join(dataDir, "state", "sweep-state.json"),
+    sweepBatches: path.join(dataDir, "state", "sweep-batches"),
     baselineState: path.join(dataDir, "state", "baseline.json"),
     experienceIndex: path.join(dataDir, "indexes", "experiences.json"),
     categoryIndex: path.join(dataDir, "indexes", "categories.json"),
@@ -89,10 +92,10 @@ export function ensureBaseDirs(dataDir: string): void {
 }
 
 export function assertInsideDataDir(dataDir: string, targetPath: string): string {
-  const resolvedRoot = fs.existsSync(dataDir) ? fs.realpathSync(dataDir) : path.resolve(dataDir);
+  const resolvedRoot = resolveInsideRealpath(dataDir);
   const resolved = resolveInsideRealpath(targetPath);
   const relative = path.relative(resolvedRoot, resolved);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
     throw new Error(`refusing to write outside dataDir: ${resolved}`);
   }
   return resolved;
@@ -143,76 +146,155 @@ export function readJsonl<T = any>(filePath: string): T[] {
     .map((line) => JSON.parse(line));
 }
 
-export function withLock<T>(dataDir: string, name: string, fn: () => T, { staleMs = DEFAULT_LOCK_STALE_MS }: { staleMs?: number } = {}): T {
-  const l = layout(dataDir);
-  fs.mkdirSync(l.locks, { recursive: true });
-  const lockPath = path.join(l.locks, `${name}.lock`);
-  const lock = {
-    owner: "oh-my-experience",
-    pid: process.pid,
-    createdAt: nowIso(),
-  };
-  acquireLock(lockPath, lock, staleMs);
-  try {
-    return fn();
-  } finally {
-    releaseLock(lockPath, lock.pid);
-  }
-}
+type LockOwner = { owner: "oh-my-experience"; pid: number; nonce: string; createdAt: string };
+type LockSnapshot = { stat: fs.Stats; owner: { pid: number; nonce?: string } | null; ageMs: number };
 
-function acquireLock(lockPath: string, lock: JsonRecord, staleMs: number): void {
-  try {
-    fs.mkdirSync(lockPath);
-    fs.writeFileSync(path.join(lockPath, "lock.json"), JSON.stringify(lock, null, 2), "utf8");
-    return;
-  } catch (error: any) {
-    if (!error || error.code !== "EEXIST") throw error;
-  }
-  recoverStaleLock(lockPath, staleMs);
-  fs.mkdirSync(lockPath);
-  fs.writeFileSync(path.join(lockPath, "lock.json"), JSON.stringify(lock, null, 2), "utf8");
-}
-
-function recoverStaleLock(lockPath: string, staleMs: number): void {
-  const marker = path.join(lockPath, "lock.json");
-  if (!fs.existsSync(marker)) {
-    // A lock directory is created before its marker file lands. Treat a young
-    // marker-less directory as held, otherwise two processes can both enter the
-    // critical section during that window.
-    let ageMs = Infinity;
-    try {
-      ageMs = Date.now() - fs.statSync(lockPath).mtimeMs;
-    } catch {
+export function withLock<T>(dataDir: string, name: string, fn: () => T & (Extract<T, PromiseLike<unknown>> extends never ? unknown : never), { staleMs = DEFAULT_LOCK_STALE_MS }: { staleMs?: number } = {}): T {
+  if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name)) throw new Error("invalid lock name");
+  const kind = Object.prototype.toString.call(fn);
+  if (kind === "[object AsyncFunction]" || kind === "[object AsyncGeneratorFunction]") throw new Error("withLock requires a synchronous callback");
+  const dir = layout(dataDir).locks;
+  const lockPath = path.join(dir, `${name}.lock`);
+  const repairPath = path.join(dir, "repair-locks.lock");
+  if (fs.existsSync(repairPath)) throw locked(repairPath);
+  return withPublishedLock(dir, name, (tmp) => {
+    if (tryLink(tmp, lockPath)) return;
+    const first = readLock(lockPath);
+    if (!first) {
+      if (!tryLink(tmp, lockPath)) throw locked(lockPath);
       return;
     }
-    if (ageMs < staleMs) throw new Error(`resource is locked: ${lockPath}`);
-    fs.rmSync(lockPath, { recursive: true, force: true });
-    return;
-  }
-  const lock = readJson<JsonRecord>(marker, {});
-  const stat = fs.statSync(marker);
-  const ageMs = Date.now() - stat.mtimeMs;
-  if (ageMs < staleMs || isProcessAlive(lock.pid)) {
-    throw new Error(`resource is locked: ${lockPath}`);
-  }
-  fs.rmSync(lockPath, { recursive: true, force: true });
+    if (!canRecover(first, staleMs)) throw locked(lockPath);
+    withPublishedLock(dir, `${name}.gate`, (gateTmp, gatePath) => {
+      if (!tryLink(gateTmp, gatePath)) throw locked(gatePath);
+    }, () => {
+      if (fs.existsSync(repairPath)) throw locked(repairPath);
+      const before = readLock(lockPath);
+      if (before) {
+        if (!canRecover(before, staleMs)) throw locked(lockPath);
+        // The owner may have released just before ESRCH. Compare after probing.
+        const after = readLock(lockPath);
+        if (after) {
+          if (!sameLock(before, after)) throw locked(lockPath);
+          removeLock(lockPath, after);
+        }
+      }
+      if (!tryLink(tmp, lockPath)) throw locked(lockPath);
+    });
+  }, () => {
+    if (fs.existsSync(repairPath)) throw locked(repairPath);
+    const result = fn();
+    if (result && (typeof result === "object" || typeof result === "function") && "then" in result && typeof result.then === "function") {
+      if (result instanceof Promise) void result.catch(() => {});
+      throw new Error("withLock requires a synchronous callback");
+    }
+    return result;
+  });
 }
 
-function releaseLock(lockPath: string, pid: number): void {
-  const marker = path.join(lockPath, "lock.json");
-  const lock = readJson<JsonRecord>(marker, {});
-  if (lock.pid === pid) fs.rmSync(lockPath, { recursive: true, force: true });
-}
-
-function isProcessAlive(pid: unknown): boolean {
-  if (!Number.isInteger(pid) || Number(pid) <= 0) return false;
-  const processId = Number(pid);
+function withPublishedLock<T>(dir: string, name: string, acquire: (tmp: string, target: string) => void, fn: () => T): T {
+  fs.mkdirSync(dir, { recursive: true });
+  const lock: LockOwner = { owner: "oh-my-experience", pid: process.pid, nonce: crypto.randomBytes(16).toString("hex"), createdAt: nowIso() };
+  const tmp = path.join(dir, `.pending-${name}-${lock.pid}-${lock.nonce}`);
+  const target = path.join(dir, `${name}.lock`);
+  fs.writeFileSync(tmp, JSON.stringify(lock), { flag: "wx", mode: 0o600 });
+  let acquired = false;
   try {
-    process.kill(processId, 0);
-    return true;
-  } catch {
-    return false;
+    try {
+      acquire(tmp, target);
+      acquired = true;
+    } finally {
+      fs.unlinkSync(tmp);
+    }
+    return fn();
+  } finally {
+    if (acquired) releaseLock(target, lock.pid, lock.nonce);
   }
+}
+
+function tryLink(tmp: string, target: string): boolean {
+  try {
+    fs.linkSync(tmp, target);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+}
+
+function locked(lockPath: string): Error {
+  return new Error(`resource is locked: ${lockPath}; for offline repair, run ome doctor --repair-locks --yes`);
+}
+
+function readLock(lockPath: string): LockSnapshot | null {
+  const stat = fs.lstatSync(lockPath, { throwIfNoEntry: false });
+  if (!stat) return null;
+  const snapshot: LockSnapshot = { stat, owner: null, ageMs: Math.max(0, Date.now() - Math.floor(stat.mtimeMs)) };
+  if (!stat.isDirectory() && !stat.isFile()) return snapshot;
+  try {
+    const marker = JSON.parse(fs.readFileSync(stat.isDirectory() ? path.join(lockPath, "lock.json") : lockPath, "utf8"));
+    if (marker && (marker.owner === "oh-my-experience" || (stat.isDirectory() && marker.owner == null)) && Number.isSafeInteger(marker.pid) && marker.pid > 0) {
+      snapshot.owner = { pid: marker.pid, nonce: typeof marker.nonce === "string" ? marker.nonce : undefined };
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && !["ENOENT", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+  }
+  return snapshot;
+}
+
+function sameLock(a: LockSnapshot, b: LockSnapshot): boolean {
+  return a.stat.dev === b.stat.dev && a.stat.ino === b.stat.ino && a.owner?.pid === b.owner?.pid && a.owner?.nonce === b.owner?.nonce;
+}
+
+function canRecover(lock: LockSnapshot, staleMs: number): boolean {
+  return Boolean(lock.owner && (lock.stat.isDirectory() || lock.owner.nonce) && lock.ageMs >= staleMs && !isProcessAlive(lock.owner.pid));
+}
+
+function removeLock(target: string, lock: LockSnapshot): void {
+  if (lock.stat.isDirectory()) fs.rmSync(target, { recursive: true });
+  else fs.unlinkSync(target);
+}
+
+function releaseLock(lockPath: string, pid: number, nonce: string): void {
+  const lock = readLock(lockPath);
+  if (lock?.owner?.pid === pid && lock.owner.nonce === nonce) fs.unlinkSync(lockPath);
+}
+
+export function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+export function repairLocks(dataDir: string, { yes = false }: { yes?: boolean } = {}) {
+  const dir = layout(dataDir).locks;
+  return withPublishedLock(dir, "repair-locks", (tmp, target) => {
+    if (!tryLink(tmp, target)) throw locked(target);
+  }, () => {
+    const legacyDir = path.join(path.dirname(dir), hashText(path.resolve(dataDir)).slice(0, 16));
+    const directories = legacyDir !== dir && fs.existsSync(legacyDir) ? [dir, legacyDir] : [dir];
+    const stale: { name: string; target: string; lock: LockSnapshot }[] = [];
+    for (const directory of directories) {
+      for (const name of fs.readdirSync(directory)) {
+        if (!name.endsWith(".lock") || name === "repair-locks.lock") continue;
+        const target = path.join(directory, name);
+        const lock = readLock(target);
+        if (!lock) continue;
+        if (lock.owner && isProcessAlive(lock.owner.pid)) throw locked(target);
+        if (!lock.owner && !lock.stat.isDirectory()) throw new Error("cannot verify owner of malformed lock: " + target);
+        const current = readLock(target);
+        if (!current) continue;
+        if (!sameLock(lock, current)) throw locked(target);
+        stale.push({ name, target, lock: current });
+      }
+    }
+    if (yes) for (const { target, lock } of stale) removeLock(target, lock);
+    const residual = stale.map(({ name }) => name);
+    return { ok: true, dryRun: !yes, residual, removed: yes ? residual : [] };
+  });
 }
 
 export function backupFile(dataDir: string, filePath: string, type: string): string | null {

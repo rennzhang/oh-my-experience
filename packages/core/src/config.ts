@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ConfigSchema, type Config } from "./schema.js";
-import { ensureStarterCards } from "./cards.js";
+import { ensureStarterCardsLocked } from "./cards.js";
 import { SEMANTIC_DEFAULTS } from "./semantic-types.js";
 import {
   DEFAULT_ADDITIONAL_CONTEXT_MAX_CHARS,
@@ -118,9 +118,13 @@ export function initializeDataDir({ dataDir = defaultDataDir(), dryRun = false, 
   } else {
     repairConfig(resolved);
   }
-  if (!fs.existsSync(l.experienceIndex)) writeJsonAtomic(l.experienceIndex, { version: 1, updatedAt: nowIso(), experiences: [] }, resolved);
-  if (!fs.existsSync(l.sourceIndex)) writeJsonAtomic(l.sourceIndex, { version: 1, updatedAt: nowIso(), storage: "sources", sessions: [] }, resolved);
-  if (!resetConfig) ensureStarterCards(resolved);
+  withLock(resolved, "cards", () => {
+    if (!fs.existsSync(l.experienceIndex)) writeJsonAtomic(l.experienceIndex, { version: 1, updatedAt: nowIso(), experiences: [] }, resolved);
+    if (!resetConfig) ensureStarterCardsLocked(resolved);
+  });
+  withLock(resolved, "sources", () => {
+    if (!fs.existsSync(l.sourceIndex)) writeJsonAtomic(l.sourceIndex, { version: 1, updatedAt: nowIso(), storage: "sources", sessions: [] }, resolved);
+  });
   if (writePointer) writeDataDirPointer(resolved, configHome, { reset: resetConfig });
   operationLog(resolved, "init", { dataDir: resolved });
   return { ok: true, dryRun: false, plan };

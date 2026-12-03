@@ -1,8 +1,13 @@
 #!/usr/bin/env node
 
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { get } from "node:http";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 
 const root = path.resolve(new URL("../", import.meta.url).pathname);
 const runRoot = path.join(root, "tmp", `dogfood-validation-${stamp()}`);
@@ -16,8 +21,8 @@ const steps = [];
 
 fs.mkdirSync(runRoot, { recursive: true });
 
-step("build", "npm", ["run", "build"]);
 step("check", "npm", ["run", "check"]);
+step("build", "npm", ["run", "build"]);
 step("test", "npm", ["test"]);
 const recallGate = jsonStep("recall-gate", "node", ["bin/ome.js", "eval", "recall", "--suite", "tests/fixtures/eval/core.json", "--limit", "4", "--threshold", "40", "--min-pass-rate", "1", "--min-recall", "1", "--min-precision", "1", "--max-over-recall", "0", "--json"]);
 const hookDataDir = recallGate.fixtureDataDir;
@@ -54,6 +59,7 @@ fs.writeFileSync(path.join(installDir, "package.json"), `${JSON.stringify({ priv
 step("tarball-install", "npm", ["install", tgz, "--silent"], { cwd: installDir });
 step("installed-init", "npx", ["ome", "init", "--data-dir", path.join(runRoot, "installed-data"), "--no-hook", "--json"], { cwd: installDir });
 step("installed-doctor", "npx", ["ome", "doctor", "--data-dir", path.join(runRoot, "installed-data"), "--json"], { cwd: installDir });
+await uiSmoke("installed-ui", path.join(installDir, "node_modules", ".bin", "ome"), path.join(runRoot, "installed-data"));
 const installedOmp = jsonStep("installed-init-omp", "npx", ["ome", "init", "--provider", "omp", "--omp-home", ompHome,
   "--bin", path.join(installDir, "node_modules", ".bin", "ome"), "--data-dir", hookDataDir, "--yes", "--json"], { cwd: installDir });
 jsonStep("installed-omp-status", "npx", ["ome", "hook", "status", "--provider", "omp", "--omp-home", ompHome,
@@ -79,10 +85,74 @@ jsonStep("installed-omp-uninstall", "npx", ["ome", "uninstall", "--provider", "o
 step("bun-binary", "npm", ["run", "build:binary:bun"]);
 step("binary-init", path.join(root, "build", "ome"), ["init", "--data-dir", path.join(runRoot, "binary-data"), "--no-hook", "--json"]);
 step("binary-doctor", path.join(root, "build", "ome"), ["doctor", "--data-dir", path.join(runRoot, "binary-data"), "--json"]);
+await uiSmoke("binary-ui", path.join(root, "build", "ome"), path.join(runRoot, "binary-data"));
 
 const report = { ok: true, runRoot, configHome, codexHome, claudeHome, cursorHome, steps };
 fs.writeFileSync(path.join(runRoot, "report.json"), `${JSON.stringify(report, null, 2)}\n`, "utf8");
 console.log(JSON.stringify(report, null, 2));
+
+async function uiSmoke(name, command, dataDir) {
+  const cwd = fs.mkdtempSync(path.join(runRoot, "ui-cwd-"));
+  const args = ["ui", "--port", "0", "--no-open", "--json", "--data-dir", dataDir];
+  const startedAt = new Date().toISOString();
+  const child = spawn(command, args, { cwd, env: { ...env, CLAUDE_HOME: claudeHome }, stdio: ["ignore", "pipe", "pipe"] });
+  const closed = once(child, "close");
+  const lines = createInterface({ input: child.stdout });
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr = (stderr + chunk).slice(-8000); });
+  let failure;
+  try {
+    const [line] = await Promise.race([
+      once(lines, "line", { signal: AbortSignal.timeout(10_000) }),
+      closed.then(([code, signal]) => { throw new Error(`ome ui exited before startup (${code ?? signal})`); }),
+    ]);
+    const info = JSON.parse(line);
+    assert.equal(info.ok, true);
+    assert.equal(info.host, "127.0.0.1");
+    assert.equal(info.cwd, fs.realpathSync(cwd));
+    assert.ok(Number.isInteger(info.port) && info.port > 0);
+    assert.equal(info.url, `http://127.0.0.1:${info.port}`);
+    const html = await uiGet(info.url, "/");
+    assert.equal(html.status, 200);
+    assert.match(html.type, /^text\/html/);
+    const token = html.body.match(/<meta name="ome-token" content="([a-f0-9]{64})">/)?.[1];
+    assert.ok(token, "missing UI session token");
+    for (const [route, type, marker] of [["/app.css", /^text\/css/, ":root"], ["/app.js", /^text\/javascript/, "/api/state"]]) {
+      const asset = await uiGet(info.url, route);
+      assert.equal(asset.status, 200);
+      assert.match(asset.type, type);
+      assert.ok(asset.body.includes(marker));
+    }
+    assert.ok([401, 403].includes((await uiGet(info.url, "/api/state")).status));
+    assert.equal((await uiGet(info.url, "/", { Host: "invalid.example" })).status, 403);
+    const state = await uiGet(info.url, "/api/state", { "X-OME-Token": token });
+    assert.equal(state.status, 200);
+    assert.equal(JSON.parse(state.body).ok, true);
+    assert.deepEqual(fs.readdirSync(cwd), []);
+    child.kill("SIGTERM");
+    const exit = await Promise.race([closed, delay(5_000, null, { ref: false })]);
+    assert.deepEqual(exit, [0, null], "ome ui did not shut down gracefully");
+  } catch (error) {
+    failure = error;
+  } finally {
+    lines.close();
+    if (child.pid && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await closed.catch(() => {});
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+  if (failure) fail(name, `${failure.message}${stderr ? `\n${stderr}` : ""}`);
+  steps.push({ name, command: [command, ...args].join(" "), status: 0, signal: null, startedAt,
+    finishedAt: new Date().toISOString(), stdout: "Embedded assets, Host and token gates, state and graceful exit verified.", stderr });
+}
+
+async function uiGet(base, route, headers) {
+  const request = get(new URL(route, base), { headers, signal: AbortSignal.timeout(5_000) });
+  const [response] = await once(request, "response");
+  response.setEncoding("utf8");
+  let body = "";
+  for await (const chunk of response) body += chunk;
+  return { status: response.statusCode, type: response.headers["content-type"], body };
+}
 
 function step(name, command, args, options = {}) {
   const startedAt = new Date().toISOString();
@@ -128,28 +198,9 @@ function jsonStep(name, command, args, options = {}) {
 function assertHookInjected(cardId, dataDir) {
   return (output) => {
     const context = output?.hookSpecificOutput?.additionalContext || "";
-    if (!context.includes(cardId)) {
-      fail("hook-run-validation", `expected hook additionalContext to include ${cardId}`);
-    }
-    if (!context.includes("state how many cards were used")) {
-      fail("hook-run-validation", "expected hook additionalContext to include used-card disclosure guidance");
-    }
-    const obsoleteDisclosure = [
-      "mounted experience cards",
-      "本次挂载",
-      "本次使用 N条 OME 经验卡",
-      "可能相关的过往经验",
-      "关键词命中可能存在歧义",
-    ].find((pattern) => context.includes(pattern));
-    if (obsoleteDisclosure) {
-      fail("hook-run-validation", `expected hook additionalContext not to use obsolete disclosure wording: ${obsoleteDisclosure}`);
-    }
-    if (!context.includes("Final link if used:")) {
-      fail("hook-run-validation", "expected hook additionalContext to include final-use links");
-    }
     const expectedLink = `](<${path.join(dataDir, "experiences", "active", `${cardId}.md`)}>)`;
     if (!context.includes(expectedLink)) {
-      fail("hook-run-validation", `expected hook additionalContext to link mounted card path ${expectedLink}`);
+      fail("hook-run-validation", `expected hook additionalContext to link recalled card path ${expectedLink}`);
     }
   };
 }

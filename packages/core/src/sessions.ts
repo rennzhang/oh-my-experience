@@ -2,6 +2,9 @@ import fs from "node:fs";
 import { listCards } from "./cards.js";
 import { loadConfig, saveConfig } from "./config.js";
 import { SessionIndexRecordSchema, type SessionIndexRecord, type SessionRecord } from "./schema.js";
+import { listRetrospectiveRuns } from "./retrospectives.js";
+import { detectProjectContext } from "./project-context.js";
+import { projectLibraryPath } from "./library-stack.js";
 import { hashText, layout, nowIso, operationLog, readJson, withLock, writeJsonAtomic } from "./storage.js";
 import type { UserMessageIndex } from "./user-index.js";
 
@@ -22,11 +25,11 @@ export type SessionSourceRecord = SessionIndexRecord & {
 };
 
 export function writeSessionRecords(dataDir: string, records: SessionRecord[]) {
-  return withLock(dataDir, "sources", () => {
-    const current = readSessionCatalog(dataDir).sessions;
-    const nextRecords = records.map((record) => sourceRecordFromSession(record, protectedSessionIds(dataDir)));
-    const merged = mergeSourceRecords(current, nextRecords);
-    const catalog = buildCatalog(dataDir, merged);
+  return withLock(dataDir, "cards", () => withLock(dataDir, "sources", () => {
+    const protectedIds = protectedSessionIds(dataDir);
+    const current = readSessionCatalog(dataDir, protectedIds).sessions;
+    const nextRecords = records.map((record) => sourceRecordFromSession(record, protectedIds));
+    const catalog = buildCatalog(mergeSourceRecords(current, nextRecords), protectedIds);
     writeJsonAtomic(layout(dataDir).sourceIndex, catalog, dataDir);
     operationLog(dataDir, "sources.scan", { indexed: records.length, sessions: catalog.sessions.length });
     return {
@@ -35,7 +38,7 @@ export function writeSessionRecords(dataDir: string, records: SessionRecord[]) {
       indexed: records.map((record) => record.id),
       catalogPath: layout(dataDir).sourceIndex,
     };
-  });
+  }));
 }
 
 export function recordScannedSessions(dataDir: string, index: UserMessageIndex) {
@@ -64,13 +67,14 @@ export function recordScannedSessions(dataDir: string, index: UserMessageIndex) 
 }
 
 export function rebuildSessionIndex(dataDir: string, { dryRun = false, dropSummaries = false }: { dryRun?: boolean; dropSummaries?: boolean } = {}) {
-  return withLock(dataDir, "sources-index", () => {
-    const current = readSessionCatalog(dataDir);
+  return withLock(dataDir, "cards", () => withLock(dataDir, "sources", () => {
+    const protectedIds = protectedSessionIds(dataDir);
+    const current = readSessionCatalog(dataDir, protectedIds);
     const beforeBytes = sourceIndexBytes(dataDir);
     const sessions = dropSummaries
       ? current.sessions.map((session) => ({ ...session, summary: "" }))
       : current.sessions;
-    const catalog = buildCatalog(dataDir, sessions);
+    const catalog = buildCatalog(sessions, protectedIds);
     const afterBytes = Buffer.byteLength(JSON.stringify(catalog, null, 2), "utf8");
     const result = {
       ok: true,
@@ -93,11 +97,11 @@ export function rebuildSessionIndex(dataDir: string, { dryRun = false, dropSumma
       });
     }
     return result;
-  });
+  }));
 }
 
-export function readSessionIndex(dataDir: string): SessionIndex {
-  return readSessionCatalog(dataDir);
+export function readSessionIndex(dataDir: string, { includeProtection = true } = {}): SessionIndex {
+  return readSessionCatalog(dataDir, includeProtection ? undefined : new Set());
 }
 
 export function compactSessionIndex(dataDir: string, options: { dryRun?: boolean; dropSummaries?: boolean } = {}) {
@@ -105,8 +109,8 @@ export function compactSessionIndex(dataDir: string, options: { dryRun?: boolean
 }
 
 export function rebuildSessionCatalog(dataDir: string, { dryRun = false }: { dryRun?: boolean } = {}) {
-  return withLock(dataDir, "sources-catalog", () => {
-    const catalog = buildCatalog(dataDir, readSessionCatalog(dataDir).sessions);
+  return withLock(dataDir, "cards", () => withLock(dataDir, "sources", () => {
+    const catalog = { ...readSessionCatalog(dataDir), updatedAt: nowIso() };
     const result = {
       ok: true,
       dryRun,
@@ -127,11 +131,15 @@ export function rebuildSessionCatalog(dataDir: string, { dryRun = false }: { dry
       });
     }
     return result;
-  });
+  }));
 }
 
 export function pruneMaterializedSessions(dataDir: string, { dryRun = false, yes = false }: { dryRun?: boolean; yes?: boolean } = {}) {
   if (!dryRun && !yes) throw new Error("pruning source cache requires --yes");
+  return withLock(dataDir, "cards", () => withLock(dataDir, "sources", () => pruneMaterializedSessionsLocked(dataDir, dryRun)));
+}
+
+function pruneMaterializedSessionsLocked(dataDir: string, dryRun: boolean) {
   const catalog = readSessionCatalog(dataDir);
   const prunable = catalog.sessions.filter((session) => session.materialized || session.sessionFile);
   const actions = prunable.map((session) => ({
@@ -142,11 +150,7 @@ export function pruneMaterializedSessions(dataDir: string, { dryRun = false, yes
     applied: !dryRun,
   }));
   if (!dryRun && prunable.length) {
-    const next = buildCatalog(dataDir, catalog.sessions.map((session) => ({
-      ...session,
-      sessionFile: "",
-      materialized: false,
-    })));
+    const next = { ...catalog, updatedAt: nowIso(), sessions: catalog.sessions.map((session) => ({ ...session, sessionFile: "", materialized: false })) };
     writeJsonAtomic(layout(dataDir).sourceIndex, next, dataDir);
     operationLog(dataDir, "sources.materialized.prune", { pruned: prunable.length });
   }
@@ -161,6 +165,38 @@ export function pruneMaterializedSessions(dataDir: string, { dryRun = false, yes
     keptProtected: catalog.sessions.filter((session) => session.protected).length,
     catalogPath: layout(dataDir).sourceIndex,
   };
+}
+
+export function pruneMissingSources(dataDir: string, options: { cwd?: string; knownProjectRoots?: string[]; dryRun?: boolean; yes?: boolean; confirmUncheckedProjects?: boolean } = {}) {
+  const globalDir = fs.realpathSync(dataDir);
+  const projectRoots = [...(options.knownProjectRoots ?? [])];
+  const cwdRoot = detectProjectContext(options.cwd ?? process.cwd()).root;
+  if (cwdRoot) projectRoots.push(cwdRoot);
+  const projects = [...new Set(projectRoots.map((root) => projectLibraryPath(root))
+    .filter((dir) => fs.existsSync(dir)).map((dir) => fs.realpathSync(dir)))].filter((dir) => dir !== globalDir).sort();
+  const checkedLibraries = [globalDir, ...projects];
+  const uncheckedProjectsAcknowledged = options.confirmUncheckedProjects === true;
+  const dryRun = Boolean(options.dryRun || !options.yes || !uncheckedProjectsAcknowledged);
+  const inspect = () => {
+    const protectedIds = new Set(checkedLibraries.flatMap((dir) => [...protectedSessionIds(dir, true)]));
+    const catalog = readSessionCatalog(globalDir, protectedIds);
+    const missing = catalog.sessions.filter((session) => !session.sourceExists);
+    const protectedMissing = missing.filter((session) => session.protected).length;
+    const candidates = missing.length - protectedMissing;
+    const removed = dryRun ? 0 : candidates;
+    if (removed) {
+      writeJsonAtomic(layout(globalDir).sourceIndex, { ...catalog, updatedAt: nowIso(), sessions: catalog.sessions.filter((session) => session.sourceExists || session.protected) }, globalDir);
+      operationLog(globalDir, "sources.missing.prune", { checkedLibraries, uncheckedProjectsAcknowledged, removed });
+    }
+    return { ok: true, dryRun, checkedLibraries, uncheckedProjectsAcknowledged, protectedMissing, candidates, removed,
+      warning: "Unchecked project libraries may reference missing sources. Only the listed libraries were checked." };
+  };
+  const lockProject = (index: number): ReturnType<typeof inspect> => {
+    const dir = projects[index];
+    if (!dir) return inspect();
+    return withLock(dir, "retrospectives", () => withLock(dir, "cards", () => lockProject(index + 1)));
+  };
+  return withLock(globalDir, "retrospectives", () => withLock(globalDir, "cards", () => withLock(globalDir, "sources", () => lockProject(0))));
 }
 
 export function setSessionStoreMode(dataDir: string, input: { store: string; retainDays?: number }) {
@@ -178,22 +214,20 @@ export function setSessionStoreMode(dataDir: string, input: { store: string; ret
   return { ok: true, sessions: next.sessions };
 }
 
-function readSessionCatalog(dataDir: string): SourceCatalog {
+function readSessionCatalog(dataDir: string, protectedIds = protectedSessionIds(dataDir)): SourceCatalog {
   const raw = readJson<Record<string, unknown>>(layout(dataDir).sourceIndex, {
     version: 1,
     updatedAt: nowIso(),
     storage: "sources",
     sessions: [],
   });
-  const protectedIds = protectedSessionIds(dataDir);
   const sessions = Array.isArray(raw.sessions)
     ? raw.sessions.map((session) => sourceRecordFromUnknown(session, protectedIds)).filter((session): session is SessionSourceRecord => Boolean(session))
     : [];
-  return buildCatalog(dataDir, sessions, String(raw.updatedAt || nowIso()));
+  return buildCatalog(sessions, protectedIds, String(raw.updatedAt || nowIso()));
 }
 
-function buildCatalog(dataDir: string, sessions: SessionSourceRecord[], updatedAt = nowIso()): SourceCatalog {
-  const protectedIds = protectedSessionIds(dataDir);
+function buildCatalog(sessions: SessionSourceRecord[], protectedIds: Set<string>, updatedAt = nowIso()): SourceCatalog {
   return {
     version: 1,
     updatedAt,
@@ -205,7 +239,7 @@ function buildCatalog(dataDir: string, sessions: SessionSourceRecord[], updatedA
 function normalizeSourceRecords(sessions: SessionSourceRecord[], protectedIds: Set<string>) {
   return sessions.map((session) => {
     const sourceExists = Boolean(session.sourcePath && fs.existsSync(session.sourcePath));
-    const protectedSession = isProtectedSession(session.id, protectedIds);
+    const protectedSession = isProtectedSession(session, protectedIds);
     return {
       ...session,
       sessionFile: "",
@@ -239,7 +273,7 @@ function sourceRecordFromSession(session: SessionRecord, protectedIds: Set<strin
     materialized: false,
   });
   const sourceExists = Boolean(indexed.sourcePath && fs.existsSync(indexed.sourcePath));
-  const protectedSession = isProtectedSession(indexed.id, protectedIds);
+  const protectedSession = isProtectedSession(indexed, protectedIds);
   return {
     ...indexed,
     sourceExists,
@@ -259,7 +293,7 @@ function sourceRecordFromUnknown(value: unknown, protectedIds: Set<string>): Ses
     messageCount: Number(record.messageCount ?? (Array.isArray(record.messages) ? record.messages.length : 0)),
   });
   const sourceExists = Boolean(parsed.sourcePath && fs.existsSync(parsed.sourcePath));
-  const protectedSession = isProtectedSession(parsed.id, protectedIds);
+  const protectedSession = isProtectedSession(parsed, protectedIds);
   return {
     ...parsed,
     sourceExists,
@@ -280,12 +314,12 @@ function sourceKey(session: Pick<SessionIndexRecord, "provider" | "id">) {
   return `${session.provider}:${session.id}`;
 }
 
-function isProtectedSession(sessionId: string, protectedIds: Set<string>) {
-  return protectedIds.has(sessionId) || Array.from(protectedIds).some((id) => id && sessionId.includes(id));
+function isProtectedSession(session: Pick<SessionIndexRecord, "provider" | "id">, protectedIds: Set<string>) {
+  return protectedIds.has(sourceKey(session)) || protectedIds.has(session.id);
 }
 
 function sessionPruneReason(sourceExists: boolean, protectedSession: boolean) {
-  if (protectedSession) return "session referenced by active experience";
+  if (protectedSession) return "session referenced by experience evidence";
   return sourceExists
     ? "source can be recovered from sourcePath"
     : "sourcePath missing; keep metadata pointer";
@@ -296,12 +330,19 @@ function normalizeStore(store: string) {
   throw new Error("session store must be pointer, recent, or full");
 }
 
-function protectedSessionIds(dataDir: string) {
+function protectedSessionIds(dataDir: string, allStatuses = false) {
   const ids = new Set<string>();
-  for (const card of listCards(dataDir, "active")) {
-    for (const ref of card.sourceRefs || []) {
-      if (ref.type !== "session") continue;
-      const value = ref.ref.split("#")[0].replace(/^spool:/, "").trim();
+  const cards = listCards(dataDir, allStatuses ? null : "active");
+  const candidates = allStatuses ? listRetrospectiveRuns(dataDir).flatMap((run) => run.candidates) : [];
+  for (const item of [...cards, ...candidates]) {
+    for (const anchor of item.evidenceAnchors ?? []) ids.add(`${anchor.provider}:${anchor.sessionId}`);
+    if (item.origin.sessionId) {
+      const provider = item.origin.agent;
+      ids.add(provider === "unknown" ? item.origin.sessionId : `${provider}:${item.origin.sessionId}`);
+    }
+    for (const ref of item.sourceRefs) {
+      if (ref.type !== "session" && ref.type !== "turn") continue;
+      const value = ref.ref.split("#")[0].trim();
       if (value) ids.add(value);
     }
   }

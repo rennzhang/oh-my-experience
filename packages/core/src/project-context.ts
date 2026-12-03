@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { ProjectContextSchema, type ProjectContext } from "./schema.js";
+import { ProjectContextSchema, type Applicability, type ProjectContext } from "./schema.js";
 import { hashText } from "./storage.js";
 
 const PROJECT_MARKERS = [".git", ".oh-my-experience", "package.json", "pyproject.toml", "Cargo.toml", "go.mod", "AGENTS.md", "CLAUDE.md"];
@@ -139,4 +139,111 @@ function normalizeProjectKey(remote: string | null | undefined): string | null {
   } catch {
     return trimmed || null;
   }
+}
+
+export function effectiveProjectKeys(applicability: Applicability | undefined): string[] {
+  const keys = uniqueNonEmpty(applicability?.projectKeys);
+  if (keys.length) return keys;
+  const single = String(applicability?.projectKey || "").trim();
+  return single ? [single] : [];
+}
+
+export function isApplicable(card: { applicability?: Applicability }, context: ProjectContext | null): boolean {
+  const applicability = card.applicability;
+  if (!applicability) return true;
+  // Exclusion always wins over any positive scope, including multi-repo targets.
+  if (excludedProjectMatches(applicability.excludeProjects, context)) return false;
+  const declaredKeys = uniqueNonEmpty(applicability.projectKeys);
+  const workflowProjects = uniqueNonEmpty(applicability.workflowProjects);
+  const hasModulePath = normalizeModulePath(applicability.modulePath) !== ".";
+  // A declared `project_keys` list and a module path are mutually exclusive: one
+  // relative path cannot be validated across a target list, even with one item.
+  // The legacy single `project_key` plus module path stays supported.
+  if (declaredKeys.length && hasModulePath) return false;
+  // Project identity on a global card is a contradiction; fail closed instead of
+  // silently widening it to every repository.
+  if (applicability.level === "global" && (declaredKeys.length || applicability.projectKey || workflowProjects.length)) return false;
+  if (applicability.level === "global") return true;
+  // A workflow card spans projects; its project list is metadata, not a cwd
+  // gate. Narrow triggers decide recall, so arbitrary control repos work.
+  if (applicability.level === "workflow") {
+    return !declaredKeys.length && !applicability.projectKey && !hasModulePath;
+  }
+  if (!context?.projectKey) return false;
+  const projectKeys = effectiveProjectKeys(applicability);
+  return projectKeys.length > 0
+    && (applicability.level === "project"
+      ? projectKeysMatch(projectKeys, context, false)
+      : applicability.level === "project-family"
+        ? projectKeysMatch(projectKeys, context, true)
+        : false)
+    && modulePathMatches(applicability.modulePath, context.modulePath);
+}
+
+export function excludedProjectMatches(excludeProjects: string[] | undefined, context: ProjectContext | null): boolean {
+  const exclusions = uniqueNonEmpty(excludeProjects);
+  if (!exclusions.length || !context) return false;
+  const aliases = contextProjectAliases(context);
+  const identity = uniqueNonEmpty([
+    ...aliases,
+    ...aliases.map((value) => projectFamilyKey(value)),
+  ]);
+  return exclusions.some((pattern) => identity.some((value) => projectIdentityMatches(value, pattern)));
+}
+
+function contextProjectAliases(context: ProjectContext): string[] {
+  const raw = uniqueNonEmpty([
+    context.projectKey,
+    context.packageName,
+    context.root ? path.basename(context.root) : "",
+    ...(context.projectAliases || []),
+  ]);
+  return uniqueNonEmpty([
+    ...raw,
+    ...raw.flatMap((value) => projectKeyAliases(value)),
+  ]).map((value) => value.toLowerCase());
+}
+
+function projectKeysMatch(keys: string[], context: ProjectContext, byFamily: boolean): boolean {
+  const aliases = contextProjectAliases(context);
+  return keys.some((key) => {
+    const candidates = uniqueNonEmpty([key, ...projectKeyAliases(key)]).map((value) => value.toLowerCase());
+    return candidates.some((candidate) => {
+      if (!byFamily) return aliases.includes(candidate);
+      const family = projectFamilyKey(candidate)?.toLowerCase();
+      return Boolean(family) && aliases.some((alias) => projectFamilyKey(alias)?.toLowerCase() === family);
+    });
+  });
+}
+
+function projectIdentityMatches(value: string, pattern: string): boolean {
+  const haystack = value.toLowerCase();
+  const needle = pattern.trim().toLowerCase();
+  if (!needle) return false;
+  return haystack === needle || haystack.endsWith(`/${needle}`);
+}
+
+export function uniqueNonEmpty(values: Array<string | null | undefined> | undefined): string[] {
+  return Array.from(new Set((values || []).map((value) => String(value || "").trim()).filter(Boolean)));
+}
+
+function modulePathMatches(expected: string | null | undefined, actual: string | null | undefined): boolean {
+  const target = normalizeModulePath(expected)?.toLowerCase();
+  if (!target || target === ".") return true;
+  const current = normalizeModulePath(actual)?.toLowerCase();
+  if (!current) return false;
+  if (current === target || current.startsWith(`${target}/`)) return true;
+  // Older cards may carry an absolute path from a named worktree. The project
+  // identity already matched, so a suffix check is safe and handles the
+  // worktree root that no longer exists at the current cwd.
+  return target.startsWith("/") && current.includes("/") && target.endsWith(`/${current}`);
+}
+
+function normalizeModulePath(value: string | null | undefined): string | null {
+  const normalized = String(value || "")
+    .replace(/\\/g, "/")
+    .replace(/^\.\/+/, "")
+    .replace(/\/+$/g, "")
+    .trim();
+  return normalized || ".";
 }

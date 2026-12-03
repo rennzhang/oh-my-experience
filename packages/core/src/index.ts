@@ -23,5 +23,7 @@ export * from "./semantic-embedding.js";
 export * from "./semantic-model.js";
 export * from "./stats.js";
 export * from "./storage.js";
+export * from "./sweep.js";
+export * from "./retrospective-actions.js";
 export * from "./trigger-signal-contract.js";
 export * from "./user-index.js";

@@ -22,6 +22,7 @@ export const ConfidenceSchema = z.enum(["low", "medium", "high"]);
 export const IntentModeSchema = z.enum(INTENT_MODES);
 export const OperationPhaseSchema = z.enum(OPERATION_PHASES);
 export const DecisionActionSchema = z.enum(["approve", "reject", "merge", "rewrite"]);
+export const StoredDecisionActionSchema = z.enum([...DecisionActionSchema.options, "reopen"]);
 export const DEFAULT_CATEGORY = "未分类";
 export const ApplicabilityLevelSchema = z.enum(["global", "project", "project-family", "workflow"]);
 export const SourceCoverageSchema = z.enum(["all-accessible", "bounded", "user-provided", "manual", "unknown"]);
@@ -129,6 +130,8 @@ export const OriginSchema = z.object({
   model: z.string().nullable().default(null),
   sessionId: z.string().nullable().default(null),
   projectKey: z.string().nullable().default(null),
+  runId: z.string().nullable().optional(),
+  candidateId: z.string().nullable().optional(),
   createdBy: z.enum(["retrospective", "starter", "manual", "import"]).default("manual"),
 }).default({});
 
@@ -138,6 +141,16 @@ export const SourceRefSchema = z.object({
   hash: z.string().optional(),
   label: z.string().optional(),
 });
+
+export const EvidenceAnchorSchema = z.object({
+  provider: z.enum(["codex", "claude", "grok", "omp"]),
+  sessionId: z.string().min(1),
+  messageId: z.string().min(1),
+  contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+  quote: z.string().trim().min(1),
+  lineHint: z.number().int().positive().optional(),
+});
+export type EvidenceAnchor = z.infer<typeof EvidenceAnchorSchema>;
 
 export const ExperienceCardSchema = z.object({
   id: z.string().min(1).refine((value) => !/[\\/]/.test(value), "card id must not contain path separators"),
@@ -165,6 +178,7 @@ export const ExperienceCardSchema = z.object({
   sources: z.array(z.string()).default([]),
   origin: OriginSchema,
   sourceRefs: z.array(SourceRefSchema).default([]),
+  evidenceAnchors: z.array(EvidenceAnchorSchema).optional(),
   body: z.string().default(""),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -188,6 +202,7 @@ export const RetrospectiveCandidateSchema = z.object({
   requiredAllSignals: z.array(z.string()).default([]),
   blockedSignals: z.array(z.string()).default([]),
   evidence: z.array(z.string()).default([]),
+  evidenceAnchors: z.array(EvidenceAnchorSchema).optional(),
   origin: OriginSchema,
   sourceRefs: z.array(SourceRefSchema).default([]),
   conflicts: z.array(z.string()).default([]),
@@ -218,7 +233,9 @@ export const RetrospectiveAuditSchema = z.object({
 
 export const RetrospectiveDecisionSchema = z.object({
   candidateId: z.string().min(1),
-  action: DecisionActionSchema,
+  action: StoredDecisionActionSchema,
+  id: z.string().optional(),
+  revertsDecisionId: z.string().optional(),
   reason: z.string().default(""),
   rewrite: z.record(z.unknown()).optional(),
   targetCardId: z.string().optional(),

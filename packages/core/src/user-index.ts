@@ -2,9 +2,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { nowIso } from "./storage.js";
+import { hashText, nowIso } from "./storage.js";
+import { type EvidenceAnchor, type RetrospectiveCandidate } from "./schema.js";
+export { resolveOmpHome } from "../../adapters/agents/omp/src/hook-install.js";
 
-export type UserIndexProvider = "codex" | "claude" | "spool" | string;
+export const USER_INDEX_PROVIDERS = ["codex", "claude", "grok", "omp"] as const;
+export type UserIndexProviderName = typeof USER_INDEX_PROVIDERS[number];
+export type UserIndexProvider = string;
 
 export type UserIndexSourceInput = {
   provider: UserIndexProvider;
@@ -17,6 +21,7 @@ export type UserIndexMessage = {
   sessionId: string;
   sourcePath: string;
   line: number;
+  contentHash?: string,
   role: "user";
   text: string;
   createdAt: string | null;
@@ -59,7 +64,7 @@ export type UserIndexSearchHit = Omit<UserIndexMessage, "text"> & {
   score: number;
 };
 
-type VisibleMessage = {
+export type VisibleMessage = {
   id?: string;
   provider: UserIndexProvider;
   sessionId: string;
@@ -71,6 +76,11 @@ type VisibleMessage = {
   cwd: string | null;
   noise?: string;
 };
+
+export function toUserIndexMessage(message: VisibleMessage): UserIndexMessage | null {
+  if (message.role !== "user" || message.noise || !message.id) return null;
+  return { ...message, id: message.id, role: "user", contentHash: evidenceContentHash(message.text) };
+}
 
 type JsonRecord = Record<string, any>;
 
@@ -108,16 +118,17 @@ export function buildUserMessageIndex(sources: UserIndexSourceInput[]): UserMess
       sourceReports.push(report);
       continue;
     }
-    for (const file of collectJsonl(report.root)) {
+    const trustedRoot = fs.realpathSync(report.root);
+    for (const file of collectSessionJsonl(trustedRoot)) {
       report.files += 1;
       try {
-        const exclusion = classifySessionExclusion(file);
+        const exclusion = classifySessionExclusion(file, source.provider, trustedRoot);
         if (exclusion) {
           report.skippedSessions.push({ file, reason: exclusion });
           continue;
         }
-        const parsed = parseSessionMessages(source.provider, file);
-        const userMessages = parsed.messages.filter((message): message is UserIndexMessage => message.role === "user" && !message.noise);
+        const parsed = parseSessionMessages(source.provider, file, { root: trustedRoot });
+        const userMessages = parsed.messages.map(toUserIndexMessage).filter((message) => message !== null);
         messages.push(...userMessages);
         report.messages += userMessages.length;
         report.filtered.subagentRecords += parsed.filtered.subagentRecords;
@@ -225,6 +236,38 @@ function normalizeEvidenceText(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
 }
 
+export function evidenceContentHash(content: string): string {
+  return hashText(normalizeEvidenceText(content));
+}
+
+export function verifyCandidateSourceAnchors(candidates: Pick<RetrospectiveCandidate, "id" | "evidence" | "evidenceAnchors">[], index: Pick<UserMessageIndex, "messages">) {
+  const key = (provider: string, sessionId: string, messageId: string) => JSON.stringify([provider, sessionId, messageId]);
+  const messages = new Map(index.messages.map((message) => [key(message.provider, message.sessionId, message.id), message]));
+  const errors: { candidateId: string; reason: string; evidence: string }[] = [];
+  for (const candidate of candidates) {
+    const verified: EvidenceAnchor[] = [];
+    for (const anchor of candidate.evidenceAnchors ?? []) {
+      const message = messages.get(key(anchor.provider, anchor.sessionId, anchor.messageId));
+      const quote = normalizeEvidenceText(anchor.quote);
+      if (message && quote && evidenceContentHash(message.text) === anchor.contentHash && normalizeEvidenceText(message.text).includes(quote)) verified.push(anchor);
+      else errors.push({ candidateId: candidate.id, reason: "anchor does not match its source message", evidence: anchor.quote });
+    }
+    for (const evidence of candidate.evidence) {
+      const direct = /^\s*\[direct(?:\|([^\]]+))?\]\s*/i.exec(evidence);
+      if (!direct) continue;
+      const [, source] = direct;
+      const separator = source?.indexOf(":") ?? -1;
+      const provider = separator < 0 ? source : source?.slice(0, separator);
+      const sessionId = separator < 0 ? null : source?.slice(separator + 1);
+      const quote = normalizeEvidenceText(evidence.slice(direct[0].length).replace(/^\s*\[user\]\s*/i, ""));
+      if (!quote || !verified.some((anchor) => (!provider || anchor.provider === provider.trim().toLowerCase()) && (!sessionId || anchor.sessionId === sessionId.trim()) && normalizeEvidenceText(anchor.quote) === quote)) {
+        errors.push({ candidateId: candidate.id, reason: "direct quote is missing a verified source anchor", evidence });
+      }
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
 function evidenceFragments(evidence: string): { quoted: boolean; fragments: string[] } {
   let body = evidence;
   let quoted = true;
@@ -300,7 +343,8 @@ export function findPainpointMarkers(index: UserMessageIndex, options: { provide
   for (const [sourcePath, sessionMessages] of bySource) {
     const ordered = [...sessionMessages].sort((left, right) => left.line - right.line);
     markers.push(...repeatedMessageMarkers(ordered));
-    markers.push(...transcriptMarkers(sourcePath, ordered));
+    const root = index.sources.find((source) => source.provider === ordered[0].provider && resolveSessionPath(source.root, sourcePath))?.root;
+    if (root) markers.push(...transcriptMarkers(resolveSessionPath(root, sourcePath)!, ordered));
   }
   markers.sort((left, right) => left.sourcePath.localeCompare(right.sourcePath) || left.line - right.line);
   const counts: Record<UserIndexMarkerKind, number> = { abort: 0, tool_rejected: 0, repeated_user_message: 0 };
@@ -363,8 +407,10 @@ export function showUserIndexContext(index: UserMessageIndex, hitId: string, opt
   if (!hit) throw new Error(`user-index hit not found: ${hitId}`);
   const context = Math.max(0, Number(options.context ?? 4));
   const maxChars = Math.max(100, Number(options.maxChars ?? 4000));
-  const messages = parseVisibleMessages(hit.provider, hit.sourcePath);
-  const hitIndex = messages.findIndex((message) => message.line === hit.line && message.role === "user");
+  const source = index.sources.find((source) => source.provider === hit.provider && resolveSessionPath(source.root, hit.sourcePath));
+  if (!source) throw new Error("source session is outside its recorded root or unavailable");
+  const { messages } = parseSessionMessages(hit.provider, hit.sourcePath, { root: source.root });
+  const hitIndex = messages.findIndex((message) => message.line === hit.line && message.id === hit.id && message.sessionId === hit.sessionId);
   if (hitIndex === -1) {
     throw new Error(`user-index hit no longer matches source context: ${hitId}`);
   }
@@ -385,13 +431,17 @@ export function parseVisibleMessages(provider: UserIndexProvider, filePath: stri
   return parseSessionMessages(provider, filePath).messages;
 }
 
-export function parseSessionMessages(provider: UserIndexProvider, filePath: string): { messages: VisibleMessage[]; filtered: UserIndexNoiseCounts } {
+export function parseSessionMessages(provider: UserIndexProvider, filePath: string, options: { root?: string; lines?: Iterable<string> } = {}) {
+  const sourcePath = options.root ? resolveSessionPath(options.root, filePath) : path.resolve(filePath);
+  if (!sourcePath) throw new Error("session is outside the authorized source root or unavailable");
+  const lines = options.lines ?? readLinesSync(sourcePath);
+  if (provider === "omp") return parseOmpSession(sourcePath, lines);
   const messages: VisibleMessage[] = [];
   const filtered: UserIndexNoiseCounts = { subagentRecords: 0, toolResults: 0, injectedContext: 0, interruptionMarkers: 0 };
-  const sessionId = sessionIdForFile(provider, filePath);
+  let sessionId = sessionIdForFile(provider, sourcePath);
   let lastCwd: string | null = null;
   let lineNumber = 0;
-  for (const line of readLinesSync(filePath)) {
+  for (const line of lines) {
     lineNumber += 1;
     let event: JsonRecord;
     try {
@@ -399,10 +449,12 @@ export function parseSessionMessages(provider: UserIndexProvider, filePath: stri
     } catch {
       continue;
     }
+    if (!event || typeof event !== "object") continue;
+    if (provider === "codex" && event.type === "session_meta" && typeof event.payload?.id === "string") sessionId = event.payload.id;
     const role = normalizeRole(extractRole(event));
     const raw = extractText(event);
     const text = role === "user" ? cleanUserText(raw) : raw.trim();
-    const eventCwd = event.cwd || event.working_directory || event.current_dir || event.session?.cwd || event.message?.cwd || null;
+    const eventCwd = event.cwd || event.working_directory || event.current_dir || event.session?.cwd || event.message?.cwd || event.payload?.cwd || null;
     const cwd: string | null = eventCwd ? String(eventCwd) : lastCwd;
     lastCwd = cwd;
     if (!CONTEXT_ROLES.has(role)) continue;
@@ -412,7 +464,7 @@ export function parseSessionMessages(provider: UserIndexProvider, filePath: stri
     const base = {
       provider,
       sessionId,
-      sourcePath: path.resolve(filePath),
+      sourcePath,
       line: lineNumber,
       role,
       text,
@@ -422,13 +474,59 @@ export function parseSessionMessages(provider: UserIndexProvider, filePath: stri
     if (role === "user") {
       messages.push({
         ...base,
-        id: hashHitId(provider, filePath, lineNumber, text),
+        id: hashHitId(provider, sourcePath, lineNumber, text),
         role: "user",
         ...(noise ? { noise } : {}),
       });
     } else {
       messages.push(base);
     }
+  }
+  return { messages, filtered };
+}
+
+export function parseOmpSession(filePath: string, lines: Iterable<string> = readLinesSync(filePath)) {
+  const messages: VisibleMessage[] = [];
+  const filtered: UserIndexNoiseCounts = { subagentRecords: 0, toolResults: 0, injectedContext: 0, interruptionMarkers: 0 };
+  let sessionId = sessionIdForFile("omp", filePath);
+  let cwd: string | null = null;
+  let line = 0;
+  const sourcePath = path.resolve(filePath);
+  for (const rawLine of lines) {
+    line++;
+    let event: JsonRecord;
+    try { event = JSON.parse(rawLine); } catch { continue; }
+    if (!event || typeof event !== "object") continue;
+    if (event.type === "session") {
+      if (event.parentSession) return { messages: [], filtered: { ...filtered, subagentRecords: filtered.subagentRecords + 1 } };
+      if (typeof event.id === "string" && event.id) sessionId = event.id;
+      if (typeof event.cwd === "string") cwd = event.cwd;
+      continue;
+    }
+    if (event.type !== "message") continue;
+    const entry = event.message;
+    if (!entry) continue;
+    if (entry.attribution === "agent" || event.attribution === "agent") {
+      filtered.subagentRecords++;
+      continue;
+    }
+    if (entry.role === "toolResult") filtered.toolResults++;
+    if (entry.role !== "user" && entry.role !== "assistant") continue;
+    const content: unknown[] = Array.isArray(entry.content) ? entry.content : [];
+    const raw = content.flatMap((part) => {
+      if (!part || typeof part !== "object" || !("type" in part) || part.type !== "text" || !("text" in part) || typeof part.text !== "string") return [];
+      return [part.text];
+    }).join("\n\n");
+    const text = entry.role === "user" ? cleanUserText(raw) : raw.trim();
+    const noise = entry.role === "user" ? classifyUserNoise(event, raw, text) : null;
+    if (noise) countNoise(filtered, noise);
+    if (!text) continue;
+    const timestamp = entry.timestamp ?? event.timestamp;
+    const date = typeof timestamp === "number" || typeof timestamp === "string" ? new Date(timestamp) : null;
+    messages.push({ provider: "omp", sessionId, sourcePath, line, role: entry.role, text, cwd,
+      id: hashHitId("omp", sourcePath, line, text), createdAt: date && Number.isFinite(date.getTime()) ? date.toISOString() : null,
+      ...(noise ? { noise } : {}),
+    });
   }
   return { messages, filtered };
 }
@@ -467,25 +565,28 @@ function isToolResultRecord(event: JsonRecord): boolean {
   return hasToolResult && !hasAuthoredText;
 }
 
-export function classifySessionExclusion(filePath: string): string | null {
-  const sidecar = sessionSidecarExclusion(path.dirname(filePath));
+export function classifySessionExclusion(filePath: string, provider?: UserIndexProvider, root = path.dirname(filePath), lines?: Iterable<string>): string | null {
+  if (provider === "omp" && resolveSessionPath(root, `${path.dirname(filePath)}.jsonl`)) return "subagent session (OMP parent directory)";
+  const sidecar = sessionSidecarExclusion(path.dirname(filePath), root);
   if (sidecar) return sidecar;
-  return sessionMetaExclusion(filePath);
+  return sessionMetaExclusion(filePath, lines);
 }
 
-function sessionSidecarExclusion(dir: string): string | null {
-  const summary = readJsonFileSafe(path.join(dir, "summary.json"));
+function sessionSidecarExclusion(dir: string, root: string): string | null {
+  const summaryPath = resolveSessionPath(root, path.join(dir, "summary.json"));
+  const summary = summaryPath ? readJsonFileSafe(summaryPath) : null;
   if (summary && String(summary.session_kind || "") === "subagent") return "subagent session (summary.session_kind)";
-  const promptContext = readJsonFileSafe(path.join(dir, "prompt_context.json"));
+  const contextPath = resolveSessionPath(root, path.join(dir, "prompt_context.json"));
+  const promptContext = contextPath ? readJsonFileSafe(contextPath) : null;
   if (!promptContext) return null;
   if (promptContext.is_non_interactive === true) return "non-interactive session (prompt_context.is_non_interactive)";
   if (String(promptContext.audience || "") === "subagent") return "subagent session (prompt_context.audience)";
   return null;
 }
 
-function sessionMetaExclusion(filePath: string): string | null {
+function sessionMetaExclusion(filePath: string, lines: Iterable<string> = readLinesSync(filePath)): string | null {
   let scanned = 0;
-  for (const line of readLinesSync(filePath)) {
+  for (const line of lines) {
     scanned += 1;
     if (scanned > SESSION_META_PROBE_LINES) break;
     let event: JsonRecord;
@@ -494,7 +595,9 @@ function sessionMetaExclusion(filePath: string): string | null {
     } catch {
       continue;
     }
+    if (!event || typeof event !== "object") continue;
     const originator = String(event.payload?.originator || event.originator || "");
+    if (event.type === "session" && event.parentSession) return "subagent session (OMP parentSession)";
     if (originator === "codex_exec") return "headless session (originator=codex_exec)";
   }
   return null;
@@ -517,6 +620,7 @@ function normalizeIndexMessage(value: unknown): UserIndexMessage | null {
   return {
     id: String(record.id || hashHitId(record.provider || "unknown", record.sourcePath || "", Number(record.line || 0), text)),
     provider: String(record.provider || "unknown"),
+    contentHash: evidenceContentHash(text),
     sessionId: String(record.sessionId || ""),
     sourcePath: String(record.sourcePath || ""),
     line: Number(record.line || 0),
@@ -527,38 +631,39 @@ function normalizeIndexMessage(value: unknown): UserIndexMessage | null {
   };
 }
 
-function collectJsonl(root: string, visited: Set<string> = new Set()): string[] {
-  const realRoot = realPathSafe(root);
-  if (visited.has(realRoot)) return [];
-  visited.add(realRoot);
+export function resolveSessionPath(root: string, filePath: string): string | null {
+  try {
+    const real = fs.realpathSync(filePath);
+    const relative = path.relative(fs.realpathSync(root), real);
+    return relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative) ? null : real;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
+    throw error;
+  }
+}
+
+export function collectSessionJsonl(root: string): string[] {
   const files: string[] = [];
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    const fullPath = path.join(root, entry.name);
-    const kind = entryKind(entry, fullPath);
-    if (kind === "dir") files.push(...collectJsonl(fullPath, visited));
-    else if (kind === "file" && entry.name.endsWith(".jsonl")) files.push(fullPath);
-  }
+  const visited = new Set<string>();
+  const canonicalRoot = fs.realpathSync(root);
+  const walk = (dir: string) => {
+    if (visited.has(dir)) return;
+    visited.add(dir);
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name);
+      const real = resolveSessionPath(canonicalRoot, file);
+      if (!real || visited.has(real)) continue;
+      const stat = fs.statSync(real);
+      if (stat.isDirectory()) walk(real);
+      else if (stat.isFile() && real.endsWith(".jsonl")) {
+        visited.add(real);
+        files.push(real);
+      }
+    }
+  };
+  walk(canonicalRoot);
   return files;
-}
-
-function entryKind(entry: fs.Dirent, fullPath: string): "dir" | "file" | "other" {
-  if (entry.isDirectory()) return "dir";
-  if (entry.isFile()) return "file";
-  if (!entry.isSymbolicLink()) return "other";
-  try {
-    const stats = fs.statSync(fullPath);
-    return stats.isDirectory() ? "dir" : stats.isFile() ? "file" : "other";
-  } catch {
-    return "other";
-  }
-}
-
-function realPathSafe(target: string): string {
-  try {
-    return fs.realpathSync(target);
-  } catch {
-    return path.resolve(target);
-  }
 }
 
 function* readLinesSync(filePath: string): Generator<string> {
@@ -573,12 +678,10 @@ function* readLinesSync(filePath: string): Generator<string> {
       const text = remainder + decoder.write(buffer.subarray(0, bytesRead));
       const lines = text.split(/\r?\n/);
       remainder = lines.pop() || "";
-      for (const line of lines) {
-        if (line.trim()) yield line;
-      }
+      yield* lines;
     }
     const tail = remainder + decoder.end();
-    if (tail.trim()) yield tail;
+    if (tail) yield tail;
   } finally {
     fs.closeSync(fd);
   }
@@ -658,11 +761,51 @@ function writePrivateFile(filePath: string, content: string): void {
   }
 }
 
-function cleanUserText(raw: string): string {
-  return raw
-    .replace(AGENTS_BLOCK_RE, "")
-    .replace(XML_CONTEXT_BLOCK_RE, "")
-    .trim();
+export function cleanUserText(raw: string): string {
+  const fences: string[] = [];
+  let fence = "";
+  let code = "";
+  let text = "";
+  let token = "\u0000ome-fence:";
+  while (raw.includes(token)) token += ":";
+  for (const line of raw.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.trimEnd());
+    if (fence) {
+      code += line;
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) {
+        text += token + fences.push(code) + "\u0000\n";
+        code = fence = "";
+      }
+    } else if (marker) {
+      fence = marker[1];
+      code = line;
+    } else text += line;
+  }
+  if (code) text += token + fences.push(code) + "\u0000";
+  text = text.replace(AGENTS_BLOCK_RE, "").replace(XML_CONTEXT_BLOCK_RE, "").trim();
+  const tags = "t3_code_instructions|runtime_info|pull_request_linking|t3_context|system-notice|system-interrupt";
+  const prefix = new RegExp("^<(" + tags + ")\\b[^>]*>[\\s\\S]*?</\\1>\\s*");
+  const suffix = new RegExp("<(" + tags + ")\\b[^>]*>(?:(?!</?user_request\\b)[\\s\\S])*?</\\1>\\s*$");
+  const attachment = /(?:[ \t\r\n]*\[Attached image [^\]\n]*\][ \t\r\n]*)+$/;
+  const original = text;
+  let next = text.replace(prefix, "").trimStart();
+  while (next !== text) {
+    text = next;
+    next = text.replace(prefix, "").trimStart();
+  }
+  // Attachments can appear outside the request or as a footer inside it.
+  let sawEnvelope = text !== original;
+  let trailing = text.replace(attachment, "").trimEnd();
+  next = trailing.replace(suffix, "").trimEnd();
+  while (next !== trailing) {
+    sawEnvelope = true;
+    trailing = next;
+    next = trailing.replace(suffix, "").trimEnd();
+  }
+  const request = /^<user_request>\s*([\s\S]*?)\s*<\/user_request>\s*$/.exec(trailing);
+  if (request) text = request[1].replace(attachment, "");
+  else if (sawEnvelope) text = trailing;
+  return text.trim().replaceAll(new RegExp(token + "(\\d+)\\u0000\\n?", "g"), (_, index) => fences[Number(index) - 1]);
 }
 
 // Some providers name every session file identically (Grok writes chat_history.jsonl

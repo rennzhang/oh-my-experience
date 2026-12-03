@@ -10,6 +10,16 @@ contributors, or release safety.
 
 ### Added
 
+- Native OMP user indexing and incremental source sweeps across Codex, Claude,
+  Grok, and OMP. Byte cursors advance on audited candidate or zero-candidate commits.
+- Strict per-message evidence anchors, recoverable single-candidate actions and
+  inbox queries, and a read-only lexical recall preview for draft edits.
+- `ome ui` opens the local review workbench for global and project libraries.
+  Review verified session context, edit and preview drafts, enable or archive
+  cards, and undo a skip. The npm package and Bun binary embed the UI assets.
+- Atomic library locks and offline `ome doctor --repair-locks`. Removing
+  missing source pointers requires explicit acknowledgement of unchecked projects.
+
 - Opt-in local semantic recall over card titles and short summaries, using a
   pinned multilingual MiniLM ONNX model. Existing applicability, routing, and
   exact exclusion gates still apply; separately embedded negative criteria

@@ -84,10 +84,10 @@ status: active
 
 `retrieval.menu` 是低置信召回目录。开启后，没有命中或最高分低于
 `minScore + scoreMargin` 的轮次会额外注入一份**相关** active 卡索引（id、标题、一句摘要）。
-只有弱命中、领域词匹配或操作阶段匹配的卡才进入；硬门拒绝的卡不会进入。
-它是给模型判断用的候选目录，不是准入门槛；模型认为相关时才用
-`ome experience show <id> --section rule` 取规则。目录有独立 `maxChars` 预算，
-长描述会先截断而不是直接丢掉相关卡；不会挤掉命中卡或基线卡；不需要时保持关闭即可。
+弱命中或领域词匹配的卡可以进入，操作阶段只参与排序。硬拒绝及已渲染的命中卡会被排除。
+每卡只占一行，包含标题、简短适用条件和 ID。模型可用页头的
+`ome experience show <id> --section rule` 查看适用卡片的规则。独立的
+`maxChars` 预算包含页头、换行和卡片条目。
 
 放不进预算的卡整张省略。`ome experience baseline` 会列出成员和当前预算占用。
 
