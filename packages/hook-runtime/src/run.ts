@@ -42,6 +42,8 @@ import {
 } from "../../core/src/stats.js";
 
 import { recallCardEntriesDetailed } from "../../core/src/semantic-embedding.js";
+const MAX_LOGGED_CANDIDATES = 8;
+
 type HookPayload = Record<string, any>;
 
 export async function runHook({ dataDir = defaultDataDir(), input = null, provider }: {
@@ -115,6 +117,7 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
       cards.filter((card) => (card.libraryScope || "global") === "global"),
     );
     const configFingerprint = buildRetrievalConfigFingerprint(config.retrieval);
+    const loggedCandidates = selectLoggedCandidates(retrieval.diagnostics.candidates, MAX_LOGGED_CANDIDATES);
     const event = {
       id: crypto.randomUUID(),
       kind: "hook",
@@ -153,9 +156,9 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
         available: true,
         complete: retrieval.diagnostics.complete,
         count: retrieval.diagnostics.evaluatedCardCount,
-        truncated: retrieval.diagnostics.candidateListTruncated,
+        truncated: retrieval.diagnostics.candidateListTruncated || retrieval.diagnostics.candidates.length > loggedCandidates.length,
         unavailableReason: null,
-        cards: retrieval.diagnostics.candidates.map(candidateTelemetry),
+        cards: loggedCandidates.map(candidateTelemetry),
         ...(retrieval.diagnostics.semantic ? { semantic: retrieval.diagnostics.semantic } : {}),
       },
       selectionStage: {
@@ -249,6 +252,25 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
   }
 }
 
+function selectLoggedCandidates(
+  candidates: RetrievalCandidateDiagnostic[],
+  maxCount: number,
+): RetrievalCandidateDiagnostic[] {
+  if (candidates.length <= maxCount) return candidates;
+  const selectedOrEligible = candidates.filter((c) => c.selected || c.eligible);
+  const picked = [...selectedOrEligible.slice(0, maxCount)];
+  if (picked.length < maxCount) {
+    const seen = new Set(picked);
+    for (const c of candidates) {
+      if (seen.has(c)) continue;
+      picked.push(c);
+      seen.add(c);
+      if (picked.length >= maxCount) break;
+    }
+  }
+  return picked;
+}
+
 function candidateTelemetry(candidate: RetrievalCandidateDiagnostic) {
   return {
     id: candidate.id,
@@ -263,7 +285,8 @@ function candidateTelemetry(candidate: RetrievalCandidateDiagnostic) {
     eligible: candidate.eligible,
     selected: candidate.selected,
     rejectionReason: candidate.rejectionReason,
-    reasons: candidate.reasons,
+    // Keep detailed token reasons only for admitted/selected cards to avoid ~15 KB/turn candidate bloat.
+    reasons: candidate.selected || candidate.eligible ? candidate.reasons : [],
   };
 }
 

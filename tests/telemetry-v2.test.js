@@ -3,14 +3,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import {
   HookEventSchema,
   appendJsonl,
+  compactEventLog,
   generateStats,
   initializeDataDir,
   layout,
   loadConfig,
+  rotateEventLogIfNeeded,
   saveConfig,
+  writeCard,
 } from "../dist/packages/core/src/index.js";
 import { runHook } from "../dist/packages/hook-runtime/src/run.js";
 
@@ -152,4 +156,109 @@ test("stats defaults to the current telemetry, engine, scorer, card, and config 
   assert.equal(stats.coverageRate, stats.current.matchRate);
   assert.equal(stats.injectionRate, stats.current.renderRate);
   assert.equal(stats.renderRate, stats.current.renderRate);
+});
+
+test("hook telemetry slims candidateStage to top 8 and drops unselected reasons while preserving recall diagnostics", async () => {
+  const dataDir = tmpDir("telemetry-slim");
+  initializeDataDir({ dataDir });
+  const now = new Date().toISOString();
+  for (let i = 0; i < 10; i += 1) {
+    writeCard(dataDir, {
+      id: `extra-synthetic-rule-${i}`,
+      title: `Extra synthetic rule ${i}`,
+      category: "Engineering",
+      summary: `Synthetic near-miss diagnostic card ${i} for cache migration`,
+      triggers: ["cache", "migration", `extra-tok-${i}`],
+      rule: `Check synthetic step ${i} before migration.`,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  await runHook({
+    dataDir,
+    input: { prompt: "/goal execute the synthetic cache migration and verify delivery", session_id: "slim-session" },
+  });
+
+  const event = HookEventSchema.parse(hookEvents(dataDir).at(-1));
+  assert.ok((event.candidateStage.count || 0) >= 10);
+  assert.equal(event.candidateStage.cards.length, 8);
+  assert.equal(event.candidateStage.truncated, true);
+  const selected = event.candidateStage.cards.filter((card) => card.selected || card.eligible);
+  assert.ok(selected.length > 0);
+  for (const card of selected) {
+    assert.ok(Array.isArray(card.reasons) && card.reasons.length > 0);
+  }
+  const unselected = event.candidateStage.cards.filter((card) => !card.selected && !card.eligible);
+  assert.ok(unselected.length > 0);
+  for (const card of unselected) {
+    assert.deepEqual(card.reasons, []);
+    assert.equal(typeof card.score, "number");
+    assert.ok(card.rejectionReason);
+  }
+});
+
+test("event log rotation retains recent tail for stats and caps gzipped archives", async () => {
+  const dataDir = tmpDir("telemetry-rotate");
+  initializeDataDir({ dataDir });
+  const eventsPath = layout(dataDir).events;
+
+  for (let i = 0; i < 30; i += 1) {
+    appendJsonl(eventsPath, {
+      id: `evt-${i}`,
+      kind: "hook",
+      schemaVersion: 2,
+      engineVersion: "sparse-v2",
+      scorerVersion: "bm25f-evidence-v2",
+      promptHash: `hash-${i}`,
+      taskEnvelope: { padding: "x".repeat(400) },
+      matchedCards: [],
+      selectionStage: { selectedCardIds: [], cards: [] },
+      renderedCardIds: [],
+      durationMs: 1,
+      createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(),
+    }, dataDir);
+  }
+
+  const first = rotateEventLogIfNeeded(eventsPath, dataDir, {
+    maxBytes: 4096,
+    retainBytes: 2048,
+    maxArchives: 2,
+  });
+  assert.equal(first.rotated, true);
+  assert.ok(first.archivedLines > 0);
+  assert.ok(first.retainedLines > 0);
+  assert.ok(first.afterBytes <= 2048);
+  assert.ok(fs.existsSync(path.join(dataDir, "events.archive-1.jsonl.gz")));
+
+  const retainedIds = hookEvents(dataDir).map((e) => e.id);
+  assert.equal(retainedIds.at(-1), "evt-29");
+  const archivedText = zlib.gunzipSync(fs.readFileSync(path.join(dataDir, "events.archive-1.jsonl.gz"))).toString("utf8");
+  const archivedIds = archivedText.trim().split("\n").map((l) => JSON.parse(l).id);
+  assert.equal(archivedIds.includes("evt-0"), true);
+  assert.equal(archivedIds.length, first.archivedLines);
+  assert.equal(retainedIds.includes("evt-29"), true);
+
+  // Trigger two more rotations and ensure archive count stays capped at maxArchives=2.
+  for (let round = 0; round < 2; round += 1) {
+    for (let j = 0; j < 20; j += 1) {
+      appendJsonl(eventsPath, {
+        id: `round-${round}-${j}`,
+        kind: "hook",
+        promptHash: `h-${round}-${j}`,
+        taskEnvelope: { padding: "y".repeat(400) },
+        matchedCards: [],
+        durationMs: 1,
+        createdAt: new Date().toISOString(),
+      }, dataDir);
+    }
+    const res = compactEventLog(dataDir, { maxBytes: 4096, retainBytes: 2048, maxArchives: 2 });
+    assert.equal(res.rotated, true);
+  }
+  assert.ok(fs.existsSync(path.join(dataDir, "events.archive-1.jsonl.gz")));
+  assert.ok(fs.existsSync(path.join(dataDir, "events.archive-2.jsonl.gz")));
+  assert.equal(fs.existsSync(path.join(dataDir, "events.archive-3.jsonl.gz")), false);
+  const stats = generateStats(dataDir);
+  assert.ok(stats.cumulative.eventCount > 0);
 });

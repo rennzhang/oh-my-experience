@@ -2,11 +2,15 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 
 export type JsonRecord = Record<string, any>;
 
 export const DEFAULT_DIR_NAME = ".oh-my-experience";
 export const DEFAULT_LOCK_STALE_MS = 5 * 60 * 1000;
+export const DEFAULT_EVENT_LOG_MAX_BYTES = 20 * 1024 * 1024;
+export const DEFAULT_EVENT_LOG_RETAIN_BYTES = 10 * 1024 * 1024;
+export const DEFAULT_EVENT_LOG_MAX_ARCHIVES = 3;
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -121,21 +125,152 @@ export function writeJsonAtomic(filePath: string, value: unknown, dataDir = path
 }
 
 export function writeTextAtomic(filePath: string, value: string, dataDir = path.dirname(filePath)): void {
+  writeBufferAtomic(filePath, Buffer.from(value, "utf8"), dataDir);
+}
+
+function writeBufferAtomic(filePath: string, value: Buffer, dataDir = path.dirname(filePath)): void {
   assertInsideDataDir(dataDir, filePath);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   try {
-    fs.writeFileSync(tmp, value, "utf8");
+    fs.writeFileSync(tmp, value);
     fs.renameSync(tmp, filePath);
   } finally {
     if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
   }
 }
 
+export interface EventLogRotateOptions {
+  maxBytes?: number;
+  retainBytes?: number;
+  maxArchives?: number;
+}
+
+export interface EventLogRotateResult {
+  rotated: boolean;
+  beforeBytes: number;
+  afterBytes: number;
+  archivedLines: number;
+  retainedLines: number;
+  archivePath: string | null;
+}
+
+/**
+ * Rotate an oversized events.jsonl in-place while preserving the newest tail window
+ * so `stats` retains an active sample instead of dropping to zero.
+ */
+export function rotateEventLogIfNeeded(
+  filePath: string,
+  dataDir = path.dirname(filePath),
+  options: EventLogRotateOptions = {},
+): EventLogRotateResult {
+  const maxBytes = Math.max(1, options.maxBytes ?? DEFAULT_EVENT_LOG_MAX_BYTES);
+  const retainBytes = Math.max(1, Math.min(maxBytes, options.retainBytes ?? DEFAULT_EVENT_LOG_RETAIN_BYTES));
+  const maxArchives = Math.max(0, options.maxArchives ?? DEFAULT_EVENT_LOG_MAX_ARCHIVES);
+  const stat = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  if (!stat || stat.size < maxBytes) {
+    return {
+      rotated: false,
+      beforeBytes: stat?.size ?? 0,
+      afterBytes: stat?.size ?? 0,
+      archivedLines: 0,
+      retainedLines: 0,
+      archivePath: null,
+    };
+  }
+  assertInsideDataDir(dataDir, filePath);
+  return withLock(dataDir, "events-rotate", () => {
+    const currentStat = fs.lstatSync(filePath, { throwIfNoEntry: false });
+    if (!currentStat || currentStat.size < maxBytes) {
+      return {
+        rotated: false,
+        beforeBytes: currentStat?.size ?? 0,
+        afterBytes: currentStat?.size ?? 0,
+        archivedLines: 0,
+        retainedLines: 0,
+        archivePath: null,
+      };
+    }
+    const raw = fs.readFileSync(filePath, "utf8");
+    const lines = raw.split("\n").filter(Boolean);
+    if (lines.length <= 1) {
+      return {
+        rotated: false,
+        beforeBytes: currentStat.size,
+        afterBytes: currentStat.size,
+        archivedLines: 0,
+        retainedLines: lines.length,
+        archivePath: null,
+      };
+    }
+    let keptBytes = 0;
+    let splitIdx = lines.length;
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const lineBytes = Buffer.byteLength(lines[i], "utf8") + 1;
+      if (splitIdx < lines.length && keptBytes + lineBytes > retainBytes) break;
+      keptBytes += lineBytes;
+      splitIdx = i;
+    }
+    const archivedLines = lines.slice(0, splitIdx);
+    const retainedLines = lines.slice(splitIdx);
+    if (!archivedLines.length) {
+      return {
+        rotated: false,
+        beforeBytes: currentStat.size,
+        afterBytes: currentStat.size,
+        archivedLines: 0,
+        retainedLines: retainedLines.length,
+        archivePath: null,
+      };
+    }
+
+    let archivePath: string | null = null;
+    if (maxArchives > 0) {
+      const dir = path.dirname(filePath);
+      const base = path.basename(filePath, path.extname(filePath));
+      const archiveName = (slot: number) => path.join(dir, `${base}.archive-${slot}.jsonl.gz`);
+      const oldest = archiveName(maxArchives);
+      if (fs.existsSync(oldest)) fs.rmSync(oldest, { force: true });
+      for (let slot = maxArchives - 1; slot >= 1; slot -= 1) {
+        const src = archiveName(slot);
+        if (fs.existsSync(src)) fs.renameSync(src, archiveName(slot + 1));
+      }
+      archivePath = archiveName(1);
+      const gz = zlib.gzipSync(Buffer.from(`${archivedLines.join("\n")}\n`, "utf8"));
+      writeBufferAtomic(archivePath, gz, dataDir);
+    }
+
+    const retainedPayload = `${retainedLines.join("\n")}\n`;
+    writeTextAtomic(filePath, retainedPayload, dataDir);
+    return {
+      rotated: true,
+      beforeBytes: currentStat.size,
+      afterBytes: Buffer.byteLength(retainedPayload, "utf8"),
+      archivedLines: archivedLines.length,
+      retainedLines: retainedLines.length,
+      archivePath,
+    };
+  }, { staleMs: 30_000 });
+}
+
+export function compactEventLog(
+  dataDir: string,
+  options: EventLogRotateOptions = {},
+): EventLogRotateResult {
+  return rotateEventLogIfNeeded(layout(dataDir).events, dataDir, options);
+}
+
 export function appendJsonl(filePath: string, value: unknown, dataDir = path.dirname(filePath)): void {
   assertInsideDataDir(dataDir, filePath);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.appendFileSync(filePath, `${JSON.stringify(value)}\n`, "utf8");
+  if (path.resolve(filePath) === path.resolve(layout(dataDir).events)) {
+    try {
+      rotateEventLogIfNeeded(filePath, dataDir);
+    } catch {
+      // Never block hook telemetry writes if a sibling writer already holds the rotation lock.
+    }
+  }
 }
 
 export function readJsonl<T = any>(filePath: string): T[] {
