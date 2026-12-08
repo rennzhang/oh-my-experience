@@ -2143,12 +2143,25 @@ function renderEvalResult(record: Record<string, any>): string {
 }
 
 function renderStatsResult(record: Record<string, any>): string {
-  return [
+  const current = asRecord(record.current);
+  const cumulative = asRecord(record.cumulative);
+  const eventCount = typeof current.eventCount === "number"
+    ? current.eventCount
+    : (Array.isArray(record.recentEvents) ? record.recentEvents.length : 0);
+  const matched = typeof current.matchedEventCount === "number" ? current.matchedEventCount : 0;
+  const matchRate = typeof current.matchRate === "number" ? `${(current.matchRate * 100).toFixed(1)}%` : "0.0%";
+  const staleCount = Array.isArray(record.staleCards) ? record.staleCards.length : 0;
+  const lines = [
     "Stats",
     `Cards: ${Object.keys(asRecord(record.cardRecallCount)).length}`,
-    `Recent events: ${Array.isArray(record.recentEvents) ? record.recentEvents.length : 0}`,
-    jsonHint(),
-  ].join("\n");
+    `Current events: ${eventCount} (matched: ${matched}, matchRate: ${matchRate})`,
+  ];
+  if (typeof cumulative.eventCount === "number") {
+    lines.push(`Cumulative events: ${cumulative.eventCount} (matched: ${cumulative.matchedEventCount ?? 0})`);
+  }
+  lines.push(`Stale cards: ${staleCount}`);
+  lines.push(jsonHint());
+  return lines.join("\n");
 }
 
 function renderGenericResult(record: Record<string, any>): string {

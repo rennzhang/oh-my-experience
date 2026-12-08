@@ -205,6 +205,9 @@ test("CLI full lifecycle runs in temporary dataDir", () => {
   assert.ok(hook.hookSpecificOutput.additionalContext.includes("UI browser validation"));
   const stats = json(run(["stats", "--data-dir", dataDir, "--json"]));
   assert.equal(stats.cardRecallCount[cardId], 1);
+  const statsText = run(["stats", "--data-dir", dataDir]).stdout;
+  assert.match(statsText, /Current events: 1 \(matched: 1, matchRate: 100\.0%\)/);
+  assert.match(statsText, new RegExp(`Stale cards: ${stats.staleCards.length}`));
   assert.equal(json(run(["doctor", "--data-dir", dataDir, "--json"])).ok, true);
 });
 
