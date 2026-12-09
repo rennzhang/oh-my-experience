@@ -8,6 +8,8 @@ contributors, or release safety.
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-09
+
 ### Added
 
 - Native OMP user indexing and incremental source sweeps across Codex, Claude,
