@@ -82,11 +82,11 @@ card; how the agent uses that reminder stays part of the workflow.
 
 ## Local By Default
 
-- No cloud service or account.
-- No embedding API.
-- No LLM call on the hook path.
+- No cloud service or account required out of the box.
+- Optional embedding model (`ome semantic install`) and optional Google Gemini Decisions (`ome decisions setup`) are both opt-in.
+- When Decisions is enabled, your Google AI Studio key stays outside `config.json` in `<dataDir>/state/decisions-api-key` (`chmod 600`) or `GEMINI_API_KEY`.
 - Raw prompt logging is opt-in.
-- Hook failures fail open so your agent is not blocked.
+- Hook and remote failures fail open to local recall so your agent is never blocked.
 
 ## Example
 

@@ -42,6 +42,11 @@ import {
 } from "../../core/src/stats.js";
 
 import { recallCardEntriesDetailed } from "../../core/src/semantic-embedding.js";
+import {
+  commitSessionCollapsedCards,
+  resolveHookDegradedNotice,
+  resolveSessionCollapsedCards,
+} from "../../core/src/decisions-cache.js";
 const MAX_LOGGED_CANDIDATES = 8;
 
 type HookPayload = Record<string, any>;
@@ -79,6 +84,7 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
     const retrieval = await recallCardEntriesDetailed(cards, prompt, {
       dataDir,
       config: config.retrieval.semantic,
+      decisions: config.retrieval.decisions,
       timeoutMs: Math.max(1, config.retrieval.hookTimeoutMs - (Date.now() - started)),
       matchOptions: {
         limit: config.retrieval.maxCards,
@@ -88,9 +94,12 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
       },
     });
     const matches = retrieval.matches;
-    const { additionalContext: matchedContext, renderedCardIds } = buildContextPlan(matches, {
+    const { collapsedCardKeys } = resolveSessionCollapsedCards(dataDir, normalized.sessionId, matches);
+    const { additionalContext: matchedContext, renderedCardIds, renderedCardKeys } = buildContextPlan(matches, {
       maxChars: config.retrieval.additionalContextMaxChars,
+      collapsedCardKeys,
     });
+    commitSessionCollapsedCards(dataDir, normalized.sessionId, matches, renderedCardKeys, collapsedCardKeys);
     const menuConfig = config.retrieval.menu;
     const menuOffered = menuConfig.enabled
       && shouldOfferRecallMenu(matches, config.retrieval.minScore, menuConfig.scoreMargin);
@@ -110,7 +119,19 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
           : "empty";
     // Three independent budgets: matched cards, the low-confidence index, and
     // the standing baseline. None may evict another channel.
-    const additionalContext = [matchedContext, menu.text, baseline.text].filter(Boolean).join("\n\n");
+    const degradedNotice = resolveHookDegradedNotice(
+      dataDir,
+      normalized.sessionId,
+      retrieval.diagnostics.decisions?.status,
+      retrieval.diagnostics.decisions?.reason,
+      {
+        proxyUrl: config.retrieval.decisions.proxyUrl,
+        timeoutMs: config.retrieval.decisions.timeoutMs,
+        hookTimeoutMs: config.retrieval.hookTimeoutMs,
+        envVar: config.retrieval.decisions.apiKeyEnv,
+      },
+    );
+    const additionalContext = [matchedContext, menu.text, baseline.text, degradedNotice].filter(Boolean).join("\n\n");
     const selectedCards = matches.map((match) => scoredCardTelemetry(match));
     const cardSetFingerprint = buildCardSetFingerprint(cards);
     const globalCardSetFingerprint = buildCardSetFingerprint(
@@ -160,6 +181,7 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
         unavailableReason: null,
         cards: loggedCandidates.map(candidateTelemetry),
         ...(retrieval.diagnostics.semantic ? { semantic: retrieval.diagnostics.semantic } : {}),
+        ...(retrieval.diagnostics.decisions ? { decisions: retrieval.diagnostics.decisions } : {}),
       },
       selectionStage: {
         selectedCardIds: selectedCards.map((card) => card.id),

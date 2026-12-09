@@ -2,6 +2,7 @@ import { z } from "zod";
 import { INTENT_MODES } from "./intent-rules.js";
 import { OPERATION_PHASES } from "./operation-phases.js";
 import { SEMANTIC_DEFAULTS } from "./semantic-types.js";
+import { DECISIONS_DEFAULTS } from "./decisions-types.js";
 import {
   DEFAULT_ADDITIONAL_CONTEXT_MAX_CHARS,
   DEFAULT_BASELINE_MAX_CHARS,
@@ -86,6 +87,23 @@ export const ConfigSchema = z.object({
       modelDir: z.string().min(1).nullable().default(SEMANTIC_DEFAULTS.modelDir),
       minSimilarity: z.number().min(0).max(1).default(SEMANTIC_DEFAULTS.minSimilarity),
       negativeMargin: z.number().min(0).max(1).default(SEMANTIC_DEFAULTS.negativeMargin),
+    }).default({}),
+    decisions: z.object({
+      enabled: z.boolean().default(DECISIONS_DEFAULTS.enabled),
+      mode: z.enum(["recall", "fallback"]).default(DECISIONS_DEFAULTS.mode),
+      model: z.string().min(1).default(DECISIONS_DEFAULTS.model),
+      endpoint: z.string().url().default(DECISIONS_DEFAULTS.endpoint),
+      apiKeyEnv: z.string().min(1).default(DECISIONS_DEFAULTS.apiKeyEnv),
+      proxyUrl: z.string().min(1).nullable().default(DECISIONS_DEFAULTS.proxyUrl),
+      timeoutMs: z.number().int().positive().default(DECISIONS_DEFAULTS.timeoutMs),
+      minProbability: z.number().min(0).max(1).default(DECISIONS_DEFAULTS.minProbability),
+      minConfidence: z.number().min(0).max(1).default(DECISIONS_DEFAULTS.minConfidence),
+      clauseFocus: z.boolean().default(DECISIONS_DEFAULTS.clauseFocus),
+      clauseMinProbability: z.number().min(0).max(1).default(DECISIONS_DEFAULTS.clauseMinProbability),
+      maxFocusClauses: z.number().int().positive().default(DECISIONS_DEFAULTS.maxFocusClauses),
+      maxInputChars: z.number().int().positive().default(DECISIONS_DEFAULTS.maxInputChars),
+      maxCardsPerRequest: z.number().int().positive().default(DECISIONS_DEFAULTS.maxCardsPerRequest),
+      cooldownMs: z.number().int().nonnegative().default(DECISIONS_DEFAULTS.cooldownMs),
     }).default({}),
   }).default({}),
   hooks: z.object({
@@ -303,6 +321,24 @@ const HookCandidateStageSchema = z.object({
   truncated: z.boolean().default(false),
   unavailableReason: z.string().nullable().default(null),
   cards: z.array(HookScoredCardSchema).default([]),
+  semantic: z.object({
+    status: z.string(),
+    reason: z.string().nullable(),
+  }).optional(),
+  decisions: z.object({
+    status: z.string(),
+    reason: z.string().nullable(),
+    mode: z.string().optional(),
+    model: z.string().optional(),
+    latencyMs: z.number().optional(),
+    inputTokenCount: z.number().optional(),
+    clauseFocus: z.object({
+      status: z.string(),
+      reason: z.string().nullable(),
+      latencyMs: z.number().optional(),
+      inputTokenCount: z.number().optional(),
+    }).optional(),
+  }).optional(),
 }).default({});
 
 const HookSelectionStageSchema = z.object({

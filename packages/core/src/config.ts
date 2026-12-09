@@ -3,6 +3,7 @@ import path from "node:path";
 import { ConfigSchema, type Config } from "./schema.js";
 import { ensureStarterCardsLocked } from "./cards.js";
 import { SEMANTIC_DEFAULTS } from "./semantic-types.js";
+import { DECISIONS_DEFAULTS } from "./decisions-types.js";
 import {
   DEFAULT_ADDITIONAL_CONTEXT_MAX_CHARS,
   DEFAULT_BASELINE_MAX_CHARS,
@@ -58,6 +59,7 @@ export function createDefaultConfig(dataDir: string): Config {
         scoreMargin: DEFAULT_MENU_SCORE_MARGIN,
       },
       semantic: { ...SEMANTIC_DEFAULTS },
+      decisions: { ...DECISIONS_DEFAULTS },
     },
     hooks: {
       providers: {
@@ -331,9 +333,10 @@ function getNestedConfig(config: Config | JsonRecord, key: string): unknown {
 
 function parseConfigValue(value: unknown): unknown {
   if (value === null) return null;
+  if (value === "null") return null;
   if (value === "true") return true;
   if (value === "false") return false;
-  if (/^-?\d+$/.test(String(value))) return Number(value);
+  if (/^-?\d+(?:\.\d+)?$/.test(String(value))) return Number(value);
   return value;
 }
 

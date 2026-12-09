@@ -6,6 +6,8 @@ import { buildCardIndex, listCards, rebuildCardIndex, removeStarterCards, writeC
 import { renderAdditionalContext } from "./retrieval.js";
 import { detectProjectContext } from "./project-context.js";
 import {
+  DECISIONS_RETRIEVAL_ENGINE_VERSION,
+  DECISIONS_RETRIEVAL_SCORER_VERSION,
   DEFAULT_RETRIEVAL_LIMIT,
   DEFAULT_RETRIEVAL_THRESHOLD,
   HYBRID_RETRIEVAL_ENGINE_VERSION,
@@ -18,6 +20,7 @@ import { appendJsonl, layout, nowIso } from "./storage.js";
 import { recallCardEntriesDetailed } from "./semantic-embedding.js";
 import { semanticModelDirectory } from "./semantic-model.js";
 import type { SemanticOptions, SemanticRecall } from "./semantic-types.js";
+import type { DecisionsOptions, DecisionsRecall } from "./decisions-types.js";
 
 type EvalOptions = {
   limit?: number;
@@ -58,6 +61,7 @@ export interface EvaluatedCase {
   cwd: string | null;
   passed: boolean;
   semantic?: Pick<SemanticRecall, "status" | "reason">;
+  decisions?: Pick<DecisionsRecall, "status" | "reason" | "mode" | "model" | "latencyMs" | "inputTokenCount">;
   metrics: RecallCaseMetrics;
 }
 
@@ -69,6 +73,7 @@ export async function evaluateRecallSuite(dataDir: string, suiteFile: string, op
   const fixture = prepareFixtureDataDir(dataDir, suiteFile, suite, options);
   const config = loadConfig(dataDir);
   const semantic = config.retrieval.semantic;
+  const decisions = config.retrieval.decisions;
   const semanticOptions = fixture.isolated && semantic.enabled
     ? { ...semantic, modelDir: semanticModelDirectory(dataDir, semantic.modelDir) }
     : semantic;
@@ -77,22 +82,27 @@ export async function evaluateRecallSuite(dataDir: string, suiteFile: string, op
   for (const item of suite.cases as EvalCase[]) {
     cases.push(await evaluateCase(cards, item, {
       limit, threshold, semanticDataDir: fixture.dataDir,
+      decisionsDataDir: dataDir,
       semanticOptions,
+      decisionsOptions: decisions,
       timeoutMs: config.retrieval.hookTimeoutMs,
     }));
   }
   const suiteName = suite.name || path.basename(suiteFile);
+  const usedDecisions = cases.some(item => item.decisions?.status === "ready");
+  const usedSemantic = cases.some(item => item.semantic?.status === "ready");
   const report = {
     ok: cases.every((item: EvaluatedCase) => item.passed),
     suite: suiteName,
     generatedAt: nowIso(),
-    engineVersion: cases.some(item => item.semantic?.status === "ready") ? HYBRID_RETRIEVAL_ENGINE_VERSION : RETRIEVAL_ENGINE_VERSION,
-    scorerVersion: cases.some(item => item.semantic?.status === "ready") ? HYBRID_RETRIEVAL_SCORER_VERSION : RETRIEVAL_SCORER_VERSION,
+    engineVersion: usedDecisions ? DECISIONS_RETRIEVAL_ENGINE_VERSION : usedSemantic ? HYBRID_RETRIEVAL_ENGINE_VERSION : RETRIEVAL_ENGINE_VERSION,
+    scorerVersion: usedDecisions ? (decisions.model || DECISIONS_RETRIEVAL_SCORER_VERSION) : usedSemantic ? HYBRID_RETRIEVAL_SCORER_VERSION : RETRIEVAL_SCORER_VERSION,
     suiteFingerprint: buildSuiteFingerprint(suiteName, cases),
     cardSetFingerprint: buildCardSetFingerprint(listCards(fixture.dataDir, "active")),
     evalConfigFingerprint: buildTelemetryFingerprint({
       limit, threshold, isolated: fixture.isolated,
       ...(config.retrieval.semantic.enabled ? { semantic: config.retrieval.semantic } : {}),
+      ...(config.retrieval.decisions.enabled ? { decisions: { enabled: true, mode: decisions.mode, model: decisions.model, minProbability: decisions.minProbability, minConfidence: decisions.minConfidence } } : {}),
     }),
     isolated: fixture.isolated,
     fixtureDataDir: fixture.isolated ? fixture.dataDir : null,
@@ -334,19 +344,23 @@ function loadCardFixtures(suiteFile: string, suite: Record<string, any>, experie
 
 async function evaluateCase(cards: CardIndexEntry[], item: EvalCase, options: {
   limit: number; threshold: number; semanticDataDir: string;
-  semanticOptions: SemanticOptions; timeoutMs: number;
+  decisionsDataDir: string;
+  semanticOptions: SemanticOptions; decisionsOptions: DecisionsOptions; timeoutMs: number;
 }): Promise<EvaluatedCase> {
   const { limit, threshold } = options;
   const started = Date.now();
   const projectContext = item.cwd ? detectProjectContext(item.cwd) : null;
   const retrieval = await recallCardEntriesDetailed(cards, item.prompt, {
     dataDir: options.semanticDataDir,
+    decisionsDataDir: options.decisionsDataDir,
     config: options.semanticOptions,
+    decisions: options.decisionsOptions,
     timeoutMs: options.timeoutMs,
     matchOptions: { limit, threshold: item.threshold ?? threshold, projectContext },
   });
   const matches = retrieval.matches;
   const semantic = retrieval.diagnostics.semantic;
+  const decisions = retrieval.diagnostics.decisions;
   const returned = matches.map((match) => match.card.id);
   const contextSizeChars = renderAdditionalContext(matches).length;
   const expected: string[] = item.expectedCards || [];
@@ -387,6 +401,7 @@ async function evaluateCase(cards: CardIndexEntry[], item: EvalCase, options: {
     cwd: item.cwd ?? null,
     passed,
     ...(semantic ? { semantic } : {}),
+    ...(decisions ? { decisions } : {}),
     metrics: {
       precisionAtK: round(precisionAtK),
       recallAtK: round(recallAtK),

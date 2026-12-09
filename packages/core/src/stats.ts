@@ -128,6 +128,17 @@ export function buildRetrievalConfigFingerprint(retrieval: Record<string, any>):
         negativeMargin: retrieval.semantic.negativeMargin,
       },
     } : {}),
+    ...(retrieval.decisions?.enabled ? {
+      decisions: {
+        enabled: true,
+        mode: retrieval.decisions.mode,
+        model: retrieval.decisions.model,
+        minProbability: retrieval.decisions.minProbability,
+        minConfidence: retrieval.decisions.minConfidence,
+        clauseFocus: retrieval.decisions.clauseFocus,
+        clauseMinProbability: retrieval.decisions.clauseMinProbability,
+      },
+    } : {}),
   });
 }
 

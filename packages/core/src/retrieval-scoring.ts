@@ -287,7 +287,7 @@ function lexicalSupportEvidence(doc: CorpusDocument, queryTokens: Set<string>): 
   };
 }
 
-function recallGate(
+export function recallGate(
   card: CardIndexEntry,
   plan: ReturnType<typeof buildQueryPlan>,
   reasons: MatchReason[],

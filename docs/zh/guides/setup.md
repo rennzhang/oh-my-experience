@@ -154,3 +154,27 @@ npm install -g @spool-lab/cli
 
 OME 不会在首次设置中安装 Spool。脚本化 init（`-y`、dry-run）不会询问 Spool。
 详见 [来源扫描](source-scan.md)。
+
+## Google Gemini Decisions（可选）
+
+OME 默认使用纯本地词法召回。如果你希望接入 Google AI Studio 免费的 `gemini-decision-1`（免费额度：`200 RPM` / `50,000 TPM` / `10,000 RPD`）提升语义召回准确度与细则聚焦能力：
+
+1. 前往 <https://aistudio.google.com/api-keys> 申请免费 API Key。
+2. 运行交互式配置向导并自动探活：
+
+```bash
+ome decisions setup
+```
+
+或使用脚本化一键配置：
+
+```bash
+printf '%s\n' "$GEMINI_API_KEY" | ome decisions setup --key - --proxy http://127.0.0.1:7897 --yes
+# 或在首次 init 时一并配置：
+ome init -y --provider all --decisions-key "$GEMINI_API_KEY" --decisions-proxy http://127.0.0.1:7897
+```
+
+密钥位置与降级策略：
+
+- Key 单独保存在 `<dataDir>/state/decisions-api-key`（权限 `chmod 600`）或读取环境变量 `GEMINI_API_KEY` / `GOOGLE_API_KEY`，**绝不写入 `config.json`**。
+- 当 Key 失效、触发 `429` 限流、代理不通或超时时，OME 会自动 fail open 回退本地召回并冷却 `60s`，可通过 `ome doctor`、`ome decisions status` 与 `ome decisions probe` 查看详细原因和修复命令。

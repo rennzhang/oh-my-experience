@@ -1,11 +1,14 @@
+import fs from "node:fs";
 import path from "node:path";
 import { buildCardIndex, indexEntryFromCard, type CardIndexEntry } from "./cards.js";
 import { readLibraryStackCards, resolveLibraryStack, type ExperienceLibrary, type LibraryScope } from "./library-stack.js";
 import { loadConfig } from "./config.js";
 import { buildQueryPlan, buildTaskEnvelope, normalize, tokenize } from "./matcher.js";
 import { effectiveProjectKeys, excludedProjectMatches, isApplicable, uniqueNonEmpty } from "./project-context.js";
-import { buildScoringCorpus, scoreDocument, type MatchReason, type ScoredCard } from "./retrieval-scoring.js";
+import { buildScoringCorpus, recallGate, scoreDocument, type MatchReason, type ScoredCard } from "./retrieval-scoring.js";
 import {
+  DECISIONS_RETRIEVAL_ENGINE_VERSION,
+  DECISIONS_RETRIEVAL_SCORER_VERSION,
   DEFAULT_ADDITIONAL_CONTEXT_MAX_CHARS,
   DEFAULT_DIAGNOSTIC_CANDIDATE_LIMIT,
   DEFAULT_RETRIEVAL_LIMIT,
@@ -20,6 +23,8 @@ import { ExperienceCardSchema, type ProjectContext } from "./schema.js";
 import { cardSimilarity, type SimilarCardHint } from "./similarity.js";
 import { addDistinctSemanticCandidate } from "./semantic-admission.js";
 import { SEMANTIC_DEFAULTS, type SemanticOptions, type SemanticRecall } from "./semantic-types.js";
+import { applyDecisionsEvidence } from "./decisions-admission.js";
+import type { DecisionsClauseFocus, DecisionsOptions, DecisionsRecall } from "./decisions-types.js";
 
 export interface MatchResult {
   card: CardIndexEntry;
@@ -31,6 +36,7 @@ export interface MatchResult {
   evidenceFamilies: string[];
   strongAnchor: boolean;
   reasons: MatchReason[];
+  focusClauses?: DecisionsClauseFocus[];
   similarCards?: SimilarCardHint[];
   envelope: ReturnType<typeof buildTaskEnvelope>;
   queryVariants: string[];
@@ -74,6 +80,7 @@ export interface RetrievalDiagnostics {
   selectedCardIds: string[];
   candidates: RetrievalCandidateDiagnostic[];
   semantic?: Pick<SemanticRecall, "status" | "reason">;
+  decisions?: Pick<DecisionsRecall, "status" | "reason" | "mode" | "model" | "latencyMs" | "inputTokenCount" | "clauseFocus">;
   inspectedCard?: RetrievalCandidateDiagnostic;
 }
 
@@ -91,6 +98,8 @@ export interface MatchOptions {
   additionalContextMaxChars?: number;
   semantic?: SemanticRecall;
   semanticOptions?: SemanticOptions;
+  decisions?: DecisionsRecall;
+  decisionsOptions?: DecisionsOptions;
   inspectCardKey?: string;
 }
 
@@ -101,6 +110,7 @@ export interface ExplainMetadata {
 
 interface ContextOptions {
   maxChars?: number;
+  collapsedCardKeys?: ReadonlySet<string>;
 }
 
 interface ContextCopy {
@@ -136,6 +146,21 @@ export function matchCardEntries(cardsInput: CardIndexEntry[], prompt: string, o
   return matchCardEntriesDetailed(cardsInput, prompt, options).matches;
 }
 
+export function selectDecisionEligibleCards(
+  cardsInput: CardIndexEntry[],
+  prompt: string,
+  options: Pick<MatchOptions, "projectContext"> = {},
+): CardIndexEntry[] {
+  const plan = buildQueryPlan(buildTaskEnvelope(prompt));
+  return cardsInput.filter((card) =>
+    card.status === "active"
+    && card.recallPolicy !== "off"
+    && !card.baseline
+    && isApplicable(card, options.projectContext || null)
+    && recallGate(card, plan, []).ok
+  );
+}
+
 export function matchCardEntriesDetailed(
   cardsInput: CardIndexEntry[],
   prompt: string,
@@ -143,7 +168,8 @@ export function matchCardEntriesDetailed(
 ): DetailedMatchResult {
   const started = Date.now();
   const threshold = options.threshold ?? DEFAULT_RETRIEVAL_THRESHOLD;
-  const usesSemantic = options.semanticOptions?.enabled && options.semantic?.status === "ready";
+  const usesDecisions = Boolean(options.decisionsOptions?.enabled && options.decisions?.status === "ready");
+  const usesSemantic = Boolean(options.semanticOptions?.enabled && options.semantic?.status === "ready");
   const limit = options.limit ?? DEFAULT_RETRIEVAL_LIMIT;
   const envelope = buildTaskEnvelope(prompt);
   const plan = buildQueryPlan(envelope);
@@ -165,9 +191,13 @@ export function matchCardEntriesDetailed(
     evaluated.push(scoreDocument(doc, plan, corpus.length));
   }
   const lexicalAdmitted = evaluated.map((result) => applyAdmissionContract(result, threshold));
-  const semanticCandidates = usesSemantic && !timedOut && !lexicalAdmitted.some(candidate => candidate.eligible)
-    ? addDistinctSemanticCandidate(evaluated, options.semantic!, options.semanticOptions || SEMANTIC_DEFAULTS, envelope.intentModes)
+  const afterDecisions = usesDecisions && !timedOut
+    ? applyDecisionsEvidence(evaluated, options.decisions!, options.decisionsOptions!)
     : evaluated;
+  const semanticCandidates = usesSemantic && !timedOut && !lexicalAdmitted.some(candidate => candidate.eligible)
+    && !(usesDecisions && options.decisionsOptions?.mode === "recall")
+    ? addDistinctSemanticCandidate(afterDecisions, options.semantic!, options.semanticOptions || SEMANTIC_DEFAULTS, envelope.intentModes)
+    : afterDecisions;
   const admitted = semanticCandidates === evaluated
     ? lexicalAdmitted
     : semanticCandidates.map((result) => applyAdmissionContract(result, threshold));
@@ -181,12 +211,16 @@ export function matchCardEntriesDetailed(
       }
     : dynamicSelection(diversified.results, limit, threshold, diversified.penalizedKeys);
   const selected = selection.selected;
-  const matches = selected.map((match) => ({
-    ...match,
-    envelope,
-    queryVariants: plan.queryVariants.map((variant) => variant.text),
-    durationMs: Date.now() - started,
-  }));
+  const matches = selected.map((match) => {
+    const focusClauses = options.decisions?.focusByCard?.get(candidateIdentity(match.card));
+    return {
+      ...match,
+      ...(focusClauses?.length ? { focusClauses } : {}),
+      envelope,
+      queryVariants: plan.queryVariants.map((variant) => variant.text),
+      durationMs: Date.now() - started,
+    };
+  });
   const selectedKeys = new Set(matches.map((match) => candidateIdentity(match.card)));
   const candidateStates = mergeCandidateStates(
     admitted,
@@ -212,8 +246,12 @@ export function matchCardEntriesDetailed(
   return {
     matches,
     diagnostics: {
-      engineVersion: usesSemantic ? HYBRID_RETRIEVAL_ENGINE_VERSION : RETRIEVAL_ENGINE_VERSION,
-      scorerVersion: usesSemantic ? HYBRID_RETRIEVAL_SCORER_VERSION : RETRIEVAL_SCORER_VERSION,
+      engineVersion: usesDecisions
+        ? DECISIONS_RETRIEVAL_ENGINE_VERSION
+        : usesSemantic ? HYBRID_RETRIEVAL_ENGINE_VERSION : RETRIEVAL_ENGINE_VERSION,
+      scorerVersion: usesDecisions
+        ? (options.decisions?.model || DECISIONS_RETRIEVAL_SCORER_VERSION)
+        : usesSemantic ? HYBRID_RETRIEVAL_SCORER_VERSION : RETRIEVAL_SCORER_VERSION,
       threshold,
       limit,
       inputCardCount: cardsInput.length,
@@ -230,6 +268,17 @@ export function matchCardEntriesDetailed(
       ...(target ? { inspectedCard: candidateDiagnostic(target, selectedKeys.has(candidateIdentity(target.card))) } : {}),
       ...(options.semantic && options.semantic.status !== "disabled" ? {
         semantic: { status: options.semantic.status, reason: options.semantic.reason },
+      } : {}),
+      ...(options.decisions && options.decisions.status !== "disabled" ? {
+        decisions: {
+          status: options.decisions.status,
+          reason: options.decisions.reason,
+          mode: options.decisions.mode,
+          model: options.decisions.model,
+          ...(options.decisions.latencyMs !== undefined ? { latencyMs: options.decisions.latencyMs } : {}),
+          ...(options.decisions.inputTokenCount !== undefined ? { inputTokenCount: options.decisions.inputTokenCount } : {}),
+          ...(options.decisions.clauseFocus ? { clauseFocus: options.decisions.clauseFocus } : {}),
+        },
       } : {}),
     },
   };
@@ -329,6 +378,7 @@ export function explainMatchedCards(prompt: string, detailed: DetailedMatchResul
       confidence: match.card.confidence,
       reasons: match.reasons,
       summary: match.card.summary,
+      ...(match.focusClauses?.length ? { focusClauses: match.focusClauses } : {}),
       similarCards: match.similarCards || [],
     })),
     additionalContext: renderAdditionalContext(matches, {
@@ -533,14 +583,39 @@ function renderContext(matches: MatchResult[], options: ContextOptions) {
   const renderedCardKeys: string[] = [];
   if (!matches.length || maxChars <= 0) return { additionalContext: "", renderedCardKeys };
   const copy = contextCopy();
-  const lines = [copy.heading, copy.finalReport];
-  let used = copy.heading.length + copy.finalReport.length + 1;
+  const isDecisionsSession = matches.some((match) => match.evidenceFamilies.includes("decisions"));
+  const headerLines = isDecisionsSession
+    ? [
+        "# OME 命中的经验卡",
+        "可选提醒；若实际采用了，在回复末尾用一行轻附注（没用则整行省略，不要展开列表）：",
+        "> OME · [卡名](<路径>)（第 X、Y 条：6-10字要点）",
+        "降级：无细则条号时省略括号仅保留可点击卡名；路径不可达或外部/纯文本渠道时降级为纯卡名，不输出裸路径。",
+      ]
+    : [copy.heading, copy.finalReport];
+  const lines = [...headerLines];
+  let used = headerLines.join("\n").length;
+  const renderedMatches: MatchResult[] = [];
   for (const match of matches) {
-    const block = contextBlock(match, renderedCardKeys.length + 1, copy);
+    const collapsed = Boolean(options.collapsedCardKeys?.has(candidateIdentity(match.card)));
+    const block = contextBlock(match, renderedCardKeys.length + 1, copy, collapsed);
     if (used + block.length + 1 > maxChars) break;
     used += block.length + 1;
     lines.push(block);
+    renderedMatches.push(match);
     renderedCardKeys.push(candidateIdentity(match.card));
+  }
+  if (isDecisionsSession && renderedMatches.length) {
+    const specs = renderedMatches.map((match) => {
+      const prefix = match.card.libraryScope === "project" ? "project:" : "";
+      const selectors = match.focusClauses?.length
+        ? `summary,${match.focusClauses.map((clause) => clause.id).join(",")}`
+        : "summary,rule";
+      return `${prefix}${match.card.id}:${selectors}`;
+    });
+    const footer = `按需一条命令查全：\`ome experience show ${specs.join(" ")}\``;
+    if (used + footer.length + 1 <= maxChars) {
+      lines.push(footer);
+    }
   }
   return { additionalContext: renderedCardKeys.length ? lines.join("\n") : "", renderedCardKeys };
 }
@@ -564,7 +639,7 @@ function applyAdmissionContract(result: ScoredCard, threshold: number): ScoredCa
   if (result.score < threshold) {
     return { ...result, eligible: false, rejectionReason: `below-threshold:${result.score}<${threshold}` };
   }
-  if (!result.strongAnchor && !result.evidenceFamilies.includes("semantic") && result.evidenceFamilies.length < 2) {
+  if (!result.strongAnchor && !result.evidenceFamilies.includes("semantic") && !result.evidenceFamilies.includes("decisions") && result.evidenceFamilies.length < 2) {
     return { ...result, eligible: false, rejectionReason: "insufficient-independent-evidence" };
   }
   return result;
@@ -824,6 +899,7 @@ const REASON_FIELD_COPY: Record<string, string> = {
   requiredSignals: "必要信号",
   blockedSignals: "负向信号",
   ruleSignals: "匹配信号",
+  decisions: "决策模型",
 };
 
 function formatReason(reasonItem: MatchReason | string | undefined): string {
@@ -838,10 +914,12 @@ function signalReasonLabel(signal: string): string {
 }
 
 function primaryContextReason(reasons: MatchReason[]): MatchReason | undefined {
-  return reasons.find((item) => item.field === "ruleSignals") || reasons[0];
+  return reasons.find((item) => item.field === "decisions")
+    || reasons.find((item) => item.field === "ruleSignals")
+    || reasons[0];
 }
 
-function contextBlock(result: MatchResult, index: number, copy: ContextCopy): string {
+function contextBlock(result: MatchResult, index: number, copy: ContextCopy, collapsed = false): string {
   const card = result.card;
   const domain = card.category || "未分类";
   const ops = card.appliesTo?.length ? card.appliesTo.join(", ") : "未标注";
@@ -858,12 +936,32 @@ function contextBlock(result: MatchResult, index: number, copy: ContextCopy): st
   const similar = result.similarCards?.length
     ? `\n   ${copy.similar}：${result.similarCards.map((item) => `${item.title} (${item.id})`).join(", ")}`
     : "";
+  const isDecisions = result.evidenceFamilies.includes("decisions");
   const hasScopeDetails = card.applicability?.level !== "global"
     || card.libraryScope === "project"
     || (card.applicability?.excludeProjects || []).length > 0;
   const scopeLine = hasScopeDetails
     ? [`   ${copy.scope}：${formatCardScope(card)}`]
     : [];
+  if (isDecisions) {
+    const linkedTitle = cardMarkdownLink(card);
+    if (collapsed) {
+      return `${index}. [已提醒][${risk}风险][${policy}] ${linkedTitle} (${Math.round(result.score)}%)`;
+    }
+    const header = `${index}. [${domain}][${risk}风险][${policy}] ${linkedTitle} (${Math.round(result.score)}%)`;
+    const bodyLines = result.focusClauses?.length
+      ? result.focusClauses.map((clause) => {
+          const pct = typeof clause.probability === "number" ? `（${Math.round(clause.probability * 100)}%）` : "";
+          return `   - ${clause.label}${pct}：${oneLine(clause.text, 100)}`;
+        })
+      : [`   ${copy.summary}：${oneLine(summary, 110)}`];
+    return [
+      header,
+      ...scopeLine,
+      ...bodyLines,
+      ...(similar ? [`   ${similar.trimStart()}`] : []),
+    ].join("\n");
+  }
   return [
     `${index}. ${marker} ${card.title} (${card.id})`,
     `   ${copy.summary}：${oneLine(summary, 220)}`,
@@ -914,7 +1012,12 @@ function formatCardScope(card: CardIndexEntry): string {
 }
 
 function cardMarkdownLink(card: CardIndexEntry): string {
-  return `[${escapeMarkdownLinkText(card.title || card.id)}](<${escapeMarkdownLinkTarget(cardLinkPath(card))}>)`;
+  const label = escapeMarkdownLinkText(card.title || card.id);
+  const target = cardLinkPath(card);
+  if (card.libraryPath && (!path.isAbsolute(target) || !fs.existsSync(target))) {
+    return label;
+  }
+  return `[${label}](<${escapeMarkdownLinkTarget(target)}>)`;
 }
 
 function cardLinkPath(card: CardIndexEntry): string {

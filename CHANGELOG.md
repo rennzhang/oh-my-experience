@@ -64,6 +64,18 @@ contributors, or release safety.
 - `scope.level: workflow` marks cross-project procedures whose launch cwd is not
   stable. Workflow cards are recalled by their triggers rather than a cwd gate;
   `scope.workflow_projects` records involved repositories as metadata only.
+- Optional Google Gemini Decisions (`gemini-decision-1`) prompt-time recall and
+  rule clause focusing (`retrieval.decisions`, disabled by default). Supports
+  `recall` and `fallback` modes, hard-gate enforcement, cooldown and fail-open
+  local degradation, 5-minute result caching, per-session consecutive-turn card
+  collapse, and `ome decisions setup|status|set-key|clear-key|probe` (as well as
+  `ome init --decisions-*` flags) with keys stored outside `config.json` at
+  `state/decisions-api-key` (`chmod 600`).
+- Multi-card and clause-level `ome experience show <id[:summary,1,3]> ...`
+  queries across the global/project library stack, compact single-line
+  Decisions hook reminders (`> OME · [title](path) (clauses)`), dead-link
+  degradation to plain titles, and `ome doctor` Decisions health checks plus
+  throttled persistent outage notices.
 
 ### Changed
 

@@ -166,3 +166,27 @@ npm install -g @spool-lab/cli
 
 OME does not install Spool during first setup. Scripted init (`-y`, dry-run)
 never prompts for Spool. See [Source Scan](source-scan.md).
+
+## Google Gemini Decisions (optional)
+
+OME uses local lexical recall by default. To boost semantic precision and clause-level focusing using Google's free `gemini-decision-1` endpoint (`200 RPM` / `50,000 TPM` / `10,000 RPD` free tier):
+
+1. Create a free API key at <https://aistudio.google.com/api-keys>.
+2. Run the guided setup wizard:
+
+```bash
+ome decisions setup
+```
+
+Or configure non-interactively:
+
+```bash
+printf '%s\n' "$GEMINI_API_KEY" | ome decisions setup --key - --proxy http://127.0.0.1:7897 --yes
+# or during first-time setup:
+ome init -y --provider all --decisions-key "$GEMINI_API_KEY" --decisions-proxy http://127.0.0.1:7897
+```
+
+Key storage and safety:
+
+- Keys are saved to `<dataDir>/state/decisions-api-key` with `chmod 600` (or read from `GEMINI_API_KEY` / `GOOGLE_API_KEY`), never inside `config.json`.
+- If the API key is missing, rate-limited (`429`), unreachable, or times out, OME automatically fails open back to local lexical recall, activates a short cooldown (`60s`), and surfaces troubleshooting guidance via `ome doctor`, `ome decisions status`, and `ome decisions probe`.

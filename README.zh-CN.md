@@ -77,11 +77,11 @@ OME 把它们移出常驻上下文，只在任务匹配时召回。
 
 ## 默认本地
 
-- 没有云服务，也不需要账号。
-- 不调用 embedding API。
-- Hook 热路径不调 LLM。
+- 开箱零云服务、零账号要求。
+- 可选本地语义模型（`ome semantic install`）与可选 Google Gemini Decisions 裁决（`ome decisions setup`）均为按需启用。
+- 启用 Decisions 时，Google AI Studio Key 保存在 `<dataDir>/state/decisions-api-key`（`chmod 600`）或环境变量 `GEMINI_API_KEY`，不会写入 `config.json`。
 - 原始 prompt 日志默认关闭，需要时手动开启。
-- Hook 失败时 fail open，不阻塞 Agent。
+- Hook 或远端接口失败时均自动 fail open 回退本地召回，不阻塞 Agent。
 
 ## 实际案例
 

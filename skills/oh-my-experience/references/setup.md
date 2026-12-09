@@ -153,3 +153,11 @@ Periodic retrospectives are not part of the built-in setup workflow. OME does
 not install schedulers, write OS scheduler config, or run a daemon. Treat
 scheduling as an advanced docs pattern, and only help configure a host after the
 user explicitly asks and confirms the target.
+
+## Optional Google Gemini Decisions
+
+When the user asks to enable Gemini Decisions (`gemini-decision-1`) recall:
+
+- Keys come from `https://aistudio.google.com/api-keys` and are stored locally in `<dataDir>/state/decisions-api-key` (`chmod 600`) or `GEMINI_API_KEY`, never inside `config.json`.
+- Guided setup: `ome decisions setup` (or scripted: `printf '%s\n' "$KEY" | ome decisions setup --key - --proxy <url> --yes`).
+- Verify or inspect diagnostics with `ome decisions status`, `ome decisions probe`, and `ome doctor`.

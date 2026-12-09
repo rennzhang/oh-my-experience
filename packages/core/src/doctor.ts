@@ -16,6 +16,8 @@ import {
 } from "./baseline.js";
 import { resolveLibraryStack } from "./library-stack.js";
 import { unknownOperationPhases } from "./operation-phases.js";
+import { readDecisionsCooldown, resolveDecisionsApiKey } from "./decisions-recall.js";
+import { describeDecisionsReason } from "./decisions-guidance.js";
 
 type DoctorOptions = { codexHome?: string; claudeHome?: string; cursorHome?: string; ompHome?: string; agyHome?: string; projectRoot?: string | null };
 type HookHomes = Required<Omit<DoctorOptions, "ompHome" | "projectRoot">> & Pick<DoctorOptions, "ompHome">;
@@ -47,6 +49,7 @@ export function runDoctor(dataDir: string, {
   checkJsonl(l.events, "events", warnings);
   const config = checkConfig(dataDir, errors, warnings);
   checkBaseline(config, cardInspection.cards, warnings, { dataDir, projectRoot });
+  const decisions = checkDecisions(config, dataDir, warnings);
   checkHook(config, { codexHome, claudeHome, cursorHome, ompHome, agyHome }, dataDir, errors, warnings);
   checkPackage(errors, warnings);
   return {
@@ -58,7 +61,8 @@ export function runDoctor(dataDir: string, {
       experiences: cardInspection.cards.length,
       invalidCards: cardInspection.issues.length,
       triggerContractViolations: cardInspection.triggerContractViolations,
-      layers: ["storage", "schema", "trigger-contract", "index", "hook", "config", "package"],
+      decisions,
+      layers: ["storage", "schema", "trigger-contract", "index", "hook", "config", "decisions", "package"],
     },
   };
 }
@@ -247,6 +251,51 @@ function checkConfig(dataDir: string, errors: string[], warnings: string[]): Con
     warnings.push(`default dataDir pointer resolves to ${defaultDir}`);
   }
   return config;
+}
+
+function checkDecisions(config: Config | null, dataDir: string, warnings: string[]) {
+  const decisions = config?.retrieval?.decisions;
+  if (!decisions) return null;
+  const keyInfo = resolveDecisionsApiKey(dataDir, decisions.apiKeyEnv);
+  const cooldown = readDecisionsCooldown(dataDir);
+  if (decisions.enabled) {
+    if (!keyInfo.status.configured) {
+      warnings.push(`Decisions recall is enabled but API key is missing. Get a free key at https://aistudio.google.com/api-keys and run \`ome decisions setup\` (or set ${keyInfo.status.envVar}).`);
+    } else if (keyInfo.status.source === "file" && process.platform !== "win32") {
+      try {
+        const mode = fs.statSync(keyInfo.status.keyFile).mode & 0o077;
+        if (mode !== 0) {
+          warnings.push(`Decisions API key file permissions are too open (${keyInfo.status.keyFile}); run \`chmod 600 ${keyInfo.status.keyFile}\`.`);
+        }
+      } catch {
+        // Ignore stat error.
+      }
+    }
+    if (cooldown.active) {
+      const guidance = describeDecisionsReason(cooldown.reason, {
+        proxyUrl: decisions.proxyUrl,
+        timeoutMs: decisions.timeoutMs,
+        hookTimeoutMs: config.retrieval.hookTimeoutMs,
+        keyFile: keyInfo.status.keyFile,
+        envVar: keyInfo.status.envVar,
+      });
+      warnings.push(`Decisions recall in cooldown until ${cooldown.untilIso} (${guidance.summary}). ${guidance.hint} Verify: ${guidance.fixCommand}`);
+    }
+    if (decisions.proxyUrl && decisions.timeoutMs < 3500) {
+      warnings.push(`Decisions timeoutMs (${decisions.timeoutMs}ms) may be too short over proxy ${decisions.proxyUrl}; consider \`ome config set retrieval.decisions.timeoutMs 6000\`.`);
+    }
+    if (decisions.timeoutMs > config.retrieval.hookTimeoutMs) {
+      warnings.push(`Decisions timeoutMs (${decisions.timeoutMs}ms) exceeds retrieval.hookTimeoutMs (${config.retrieval.hookTimeoutMs}ms); hook timeout will cut Decisions short.`);
+    }
+  }
+  return {
+    enabled: decisions.enabled,
+    mode: decisions.mode,
+    apiKeyConfigured: keyInfo.status.configured,
+    keySource: keyInfo.status.source,
+    keyFile: keyInfo.status.keyFile,
+    cooldownActive: cooldown.active,
+  };
 }
 
 function checkHook(config: Config | null, { codexHome, claudeHome, cursorHome, ompHome, agyHome }: HookHomes, dataDir: string, errors: string[], warnings: string[]): void {

@@ -78,6 +78,14 @@ import { scanCodexSessions } from "../../adapters/sources/codex-sessions/src/imp
 import { checkSpool, scanSpoolSessions } from "../../adapters/sources/spool/src/spool.js";
 import { runHook } from "../../hook-runtime/src/run.js";
 import { semanticCommand } from "./semantic.js";
+import { applyDecisionsSetup, decisionsCommand } from "./decisions.js";
+import { describeDecisionsReason } from "../../core/src/decisions-guidance.js";
+import {
+  formatBatchShowText,
+  parseShowTargets,
+  resolveBatchShowItems,
+  shouldUseLegacyShow,
+} from "./experience-show.js";
 import { recallCardEntriesDetailed } from "../../core/src/semantic-embedding.js";
 import { startUiServer } from "../../ui/src/server.js";
 
@@ -91,6 +99,7 @@ const SPOOL_GITHUB_URL = "https://github.com/spool-lab/spool";
 const KNOWN_COMMANDS = [
   "experience",
   "config",
+  "decisions",
   "doctor",
   "eval",
   "help",
@@ -119,6 +128,7 @@ export async function runCli(argv: string[]) {
   if (command === "doctor") return doctorCommand(dataDir, args);
   if (command === "config") return configCommand(dataDir, subcommand, args);
   if (command === "semantic") return semanticCommand(dataDir, subcommand, args);
+  if (command === "decisions") return decisionsCommand(dataDir, subcommand, args);
   if (command === "reflect") return reflectCommand(scopedExperienceDataDir(dataDir, args), subcommand, args);
   if (command === "source") return sourceCommand(subcommand === "sweep" || subcommand === "sweep-mark" ? scopedExperienceDataDir(dataDir, args) : dataDir, subcommand, args);
   if (command === "experience") return experienceCommand(dataDir, subcommand, args);
@@ -394,10 +404,10 @@ function configCommand(dataDir: string, subcommand: string | undefined, args: Pa
 async function initCommand(dataDir: string, args: ParsedArgs) {
   validateInitFlags(args);
   if (shouldRunInteractiveInit(args)) return interactiveInitCommand(dataDir, args);
-  return print(runInitSetup(dataDir, args), args);
+  return print(await runInitSetup(dataDir, args), args);
 }
 
-function runInitSetup(dataDir: string, args: ParsedArgs) {
+async function runInitSetup(dataDir: string, args: ParsedArgs) {
   const result = initializeDataDir({
     dataDir,
     dryRun: Boolean(args.flags["dry-run"]),
@@ -406,13 +416,28 @@ function runInitSetup(dataDir: string, args: ParsedArgs) {
   });
   const hookPlan = planInitHooks(dataDir, args, Boolean(args.flags["dry-run"]));
   const skillPlan = planInitSkills(args, Boolean(args.flags["dry-run"]));
+  const hasDecisionsFlags = args.flags["decisions-key"] !== undefined
+    || args.flags["decisions-mode"] !== undefined
+    || args.flags["decisions-proxy"] !== undefined
+    || args.flags["decisions-timeout-ms"] !== undefined;
   if (!args.flags["dry-run"]) {
     const hooks = installInitHooks(dataDir, args);
     const skills = installInitSkills(args);
+    const decisions = hasDecisionsFlags
+      ? await applyDecisionsSetup(dataDir, {
+          key: typeof args.flags["decisions-key"] === "string" ? args.flags["decisions-key"] : undefined,
+          mode: typeof args.flags["decisions-mode"] === "string" ? args.flags["decisions-mode"] : undefined,
+          proxy: args.flags["decisions-proxy"] !== undefined ? String(args.flags["decisions-proxy"]) : undefined,
+          timeoutMs: args.flags["decisions-timeout-ms"] !== undefined ? Number(args.flags["decisions-timeout-ms"]) : undefined,
+          enable: true,
+          probe: false,
+        })
+      : undefined;
     return {
       ...result,
       hooks,
       skills,
+      ...(decisions ? { decisions } : {}),
       starterCards: listStarterCards(dataDir).map((card) => ({ id: card.id, title: card.title, category: card.category })),
       nextStep: initNextStep(hooks),
     };
@@ -447,6 +472,10 @@ function validateInitFlags(args: ParsedArgs) {
     "agy-home",
     "data-dir",
     "dataDir",
+    "decisions-key",
+    "decisions-mode",
+    "decisions-proxy",
+    "decisions-timeout-ms",
     "dry-run",
     "format",
     "force",
@@ -507,7 +536,7 @@ async function interactiveInitCommand(defaultDataDirectory: string, args: Parsed
       console.log(`\n${copy.cancelled}`);
       return;
     }
-    const result = runInitSetup(dataDir, nextArgs);
+    const result = await runInitSetup(dataDir, nextArgs);
     if (spoolChoice.mode === "enabled") enableSpoolSource(dataDir);
     printInitDone(copy, dataDir, hookChoice, result, spoolChoice);
     await waitForAnyKey(copy, prompt.interactive);
@@ -700,6 +729,7 @@ function printInitDone(copy: InitCopy, dataDir: string, hookChoice: string, resu
   console.log(`\n${bold(copy.recommendations)}`);
   printRecommendation(1, copy.afterRecallTitle, copy.afterRecallIntro, copy.firstCardGuide);
   printRecommendation(2, copy.sourceScanRecommendation, copy.sourceScanDescription, copy.sourceScanGuide);
+  printRecommendation(3, copy.decisionsRecommendation, copy.decisionsDescription, copy.decisionsGuide);
 }
 
 type SpoolSetupChoice = {
@@ -929,6 +959,9 @@ function initCopy() {
     sourceScanRecommendation: "Connect more agent histories with Spool",
     sourceScanDescription: "Use Spool when you want OME to search more local agent history. OME recall works without it.",
     sourceScanGuide: "https://github.com/rennzhang/oh-my-experience/blob/main/docs/guides/source-scan.md",
+    decisionsRecommendation: "Optional: Boost recall precision with Google Gemini Decisions (free tier)",
+    decisionsDescription: "Get a free key at https://aistudio.google.com/api-keys (stored locally at state/decisions-api-key with chmod 600). Local recall works without it.",
+    decisionsGuide: "ome decisions setup",
     spoolMissingSummary: "Spool is not installed. OME is ready without it; install later only if you want wider local history search.",
     spoolGithubLabel: "GitHub:",
     spoolInstallLabel: "CLI install:",
@@ -1436,11 +1469,18 @@ function experienceCommand(dataDir: string, subcommand: string | undefined, args
     }, args);
   }
   if (subcommand === "show") {
-    const id = args.positionals[2];
-    if (!id) throw new Error("usage: ome experience show <id> [--section summary|rule|triggers]");
-    const card = getCard(targetDataDir, id);
-    if (args.flags.json) return print({ ok: true, card, section: args.flags.section || null, content: cardSection(card, args.flags.section) }, args);
-    console.log(cardSection(card, args.flags.section) || card.body);
+    if (shouldUseLegacyShow(args.positionals, args.flags)) {
+      const id = args.positionals[2];
+      const card = getCard(targetDataDir, id);
+      if (args.flags.json) return print({ ok: true, card, section: args.flags.section || null, content: cardSection(card, args.flags.section) }, args);
+      console.log(cardSection(card, args.flags.section) || card.body);
+      return;
+    }
+    const cwd = args.flags.cwd ? path.resolve(args.flags.cwd) : process.cwd();
+    const targets = parseShowTargets(args.positionals, args.flags);
+    const items = resolveBatchShowItems(dataDir, cwd, args.flags.scope, targets);
+    if (args.flags.json) return print({ ok: true, batch: true, items }, args);
+    console.log(formatBatchShowText(items));
     return;
   }
   if (subcommand === "enable") {
@@ -1519,12 +1559,23 @@ async function matchCommand(dataDir: string, args: ParsedArgs) {
   const retrieval = await recallCardEntriesDetailed(cards, query, {
     dataDir,
     config: config.retrieval.semantic,
+    decisions: config.retrieval.decisions,
     timeoutMs: config.retrieval.hookTimeoutMs,
     matchOptions: options,
   });
   const semantic = retrieval.diagnostics.semantic;
+  const decisions = retrieval.diagnostics.decisions;
   const warnings = [...stack.warnings];
   if (semantic?.status === "unavailable") warnings.push(`Semantic recall unavailable: ${semantic.reason}`);
+  if (decisions?.status === "degraded" || decisions?.status === "unavailable") {
+    const guidance = describeDecisionsReason(decisions.reason, {
+      proxyUrl: config.retrieval.decisions.proxyUrl,
+      timeoutMs: config.retrieval.decisions.timeoutMs,
+      hookTimeoutMs: config.retrieval.hookTimeoutMs,
+      envVar: config.retrieval.decisions.apiKeyEnv,
+    });
+    warnings.push(`Decisions recall degraded to local recall (${guidance.summary}). ${guidance.hint} Run: ${guidance.fixCommand}`);
+  }
   if (args.flags.explain) {
     return print({ query, ...explainMatchedCards(query, retrieval, options, { libraries: stack.libraries, warnings }, cards) }, args);
   }
@@ -1532,6 +1583,7 @@ async function matchCommand(dataDir: string, args: ParsedArgs) {
   return print({
     ok: true, query, warnings, libraries: stack.libraries, matches,
     ...(semantic ? { semantic } : {}),
+    ...(decisions ? { decisions } : {}),
     additionalContext: renderAdditionalContext(matches),
   }, args);
 }
@@ -2098,6 +2150,7 @@ function renderMatchResult(record: Record<string, any>, explain: boolean): strin
   if (explain && Array.isArray(envelope.intentModes) && envelope.intentModes.length) lines.push(`intent: ${envelope.intentModes.join(", ")}`);
   if (explain && Array.isArray(envelope.ruleSignals) && envelope.ruleSignals.length) lines.push(`signals: ${envelope.ruleSignals.map((signal) => asRecord(signal).id || signal).join(", ")}`);
   if (record.additionalContext) lines.push(`Additional context: ${String(record.additionalContext).length} chars`);
+  appendList(lines, "Warnings", record.warnings);
   lines.push(jsonHint());
   return lines.join("\n");
 }
@@ -2291,6 +2344,7 @@ Core commands:
   ome version | ome -v
   ome config get|preview|set
   ome semantic install|status|index [--cwd <path>] [--json]
+  ome decisions setup|status|set-key <key|->|clear-key|probe [--prompt <text>] [--json]
   ome source status|user-index build|user-index search|user-index show|user-index markers|scan codex|scan spool|clean|connect spool
   ome source sweep [--provider codex|claude|grok|omp|all] [--quiet-minutes <n>] [--json]
   ome source sweep-mark --batch <id> (--zero-candidates --audit-file <file> | --error <message>)
@@ -2299,6 +2353,7 @@ Core commands:
   ome reflect list|show|add|candidates|decide|apply|resume|verify-evidence
   ome ui [--port <n>] [--cwd <path>] [--open|--no-open] [--json]
   ome experience list|show|enable|archive|baseline|migrate-legacy
+  ome experience show <id[:summary,1,3]> [<id2[:...]> ...] [--field ...] [--clause ...]
   ome project init|status
   ome eval recall --suite <file>
   ome hook run|status
