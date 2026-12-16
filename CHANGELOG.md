@@ -8,6 +8,13 @@ contributors, or release safety.
 
 ## Unreleased
 
+## 0.7.1 — 2026-12-16
+
+### Changed
+
+- Rewrote `skills/oh-my-experience/references/reflect-retrospective.md` into a concise, plain-language retrospective guide (~80 lines) centered on rolling 30-day cross-provider scanning (`ai-history` first, with probe/scheduled-task noise filtering), parallel read-only multi-model or built-in subagent fan-out, and human-readable candidate delivery.
+- Moved machine-readable audit fields, candidate JSON mapping, and legacy `user-index`/Spool fallback details into a dedicated appendix (`skills/oh-my-experience/references/reflect-audit-schema.md`).
+
 ## 0.7.0 — 2026-12-09
 
 ### Added
