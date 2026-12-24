@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 
-type OmpHookOptions = { ompHome?: string; bin?: string; dataDir?: string | null; dryRun?: boolean };
+type OmpHookOptions = { ompHome?: string; bin?: string; dataDir?: string | null; dryRun?: boolean; includeStop?: boolean };
 const OWNERSHIP = "// Managed by oh-my-experience: OMP recall extension";
 const CONFIG_PREFIX = "// OME configuration: ";
 
@@ -32,10 +32,11 @@ function normalizeProfile(profile?: string): string | undefined {
   return named;
 }
 
-export function ompHookPlan({ ompHome, bin = "ome", dataDir = null }: OmpHookOptions = {}) {
+export function ompHookPlan({ ompHome, bin = "ome", dataDir = null, includeStop = false }: OmpHookOptions = {}) {
   if (!bin.trim() || bin.includes("\0") || dataDir !== null && (!dataDir.trim() || dataDir.includes("\0"))) throw new Error("OME executable/data directory must be nonempty paths");
   const root = resolveOmpHome(ompHome);
   return { ok: true, provider: "omp", installTarget: "global", root, target: path.join(root, "extensions", "ome-recall.ts"),
+    includeStop: Boolean(includeStop),
     hook: { type: "extension", event: "before_agent_start", command: bin, args: ["hook", "run", "--json", ...(dataDir ? ["--data-dir", dataDir] : [])], timeout: 5 } };
 }
 
@@ -130,6 +131,85 @@ export function ompHookStatus(options: OmpHookOptions = {}) {
 // Deliberately JS-compatible TypeScript: OMP loads .ts extensions directly, while
 // independent tests execute these exact source bytes without an OMP dependency.
 function extensionSource(plan: Plan): string {
+  const stopHelper = plan.includeStop ? `
+function runStopCheck(payload) {
+  return new Promise((resolve) => {
+    const child = spawn(executable, args, { cwd: payload.cwd, shell: false, stdio: ["pipe", "pipe", "pipe"] });
+    let settled = false, bytes = 0;
+    const output = [];
+    const timer = setTimeout(() => finish(undefined), timeoutMs);
+    function finish(value) {
+      if (settled) return;
+      settled = true; clearTimeout(timer);
+      if (!value) { try { child.kill("SIGKILL"); } catch {} }
+      resolve(value);
+    }
+    child.on("error", () => finish(undefined));
+    child.stdin.on("error", () => finish(undefined));
+    child.stdout.on("data", chunk => {
+      bytes += chunk.length;
+      if (bytes > maxOutputBytes) { finish(undefined); return; }
+      output.push(chunk);
+    });
+    child.on("close", code => {
+      if (settled || code !== 0) { finish(undefined); return; }
+      try {
+        const result = JSON.parse(Buffer.concat(output).toString("utf8"));
+        if (result && result.continue === true && typeof result.additionalContext === "string" && result.additionalContext.trim()) {
+          finish({ continue: true, additionalContext: result.additionalContext });
+          return;
+        }
+      } catch {}
+      finish(undefined);
+    });
+    child.stdin.end(JSON.stringify(payload));
+  });
+}
+` : "";
+  const stopState = plan.includeStop ? `
+  const turnStats = new Map();
+  const editTools = new Set(["edit", "write", "edit_file", "write_file", "multi_edit", "apply_patch"]);
+  const delegateTools = new Set(["delegate_task", "invoke_subagent", "spawn_agent", "agent", "run_workflow"]);` : "";
+  const stopListeners = plan.includeStop ? `
+  pi.on("tool_result", (event, ctx) => {
+    const sessionId = ctx?.sessionManager?.getSessionId?.();
+    if (!sessionId) return;
+    const stat = turnStats.get(sessionId) || { hadToolCalls: false, hadFileEdits: false, hadDelegation: false };
+    stat.hadToolCalls = true;
+    const rawName = String(event?.toolName || event?.name || "").toLowerCase();
+    const baseName = rawName.includes(":") ? rawName.split(":").pop() : rawName;
+    if (editTools.has(baseName)) stat.hadFileEdits = true;
+    if (delegateTools.has(baseName)) stat.hadDelegation = true;
+    turnStats.set(sessionId, stat);
+  });
+  pi.on("session_stop", async (event, ctx) => {
+    const sessionId = event.session_id || ctx?.sessionManager?.getSessionId?.();
+    if (!sessionId) return;
+    const stat = turnStats.get(sessionId) || { hadToolCalls: false, hadFileEdits: false, hadDelegation: false };
+    const msgs = Array.isArray(event.messages) ? event.messages : [];
+    let lastAssistantText = "";
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      const m = msgs[i];
+      if (m?.role === "user") break;
+      if (m?.role === "assistant") {
+        const c = m.content;
+        const text = typeof c === "string" ? c : Array.isArray(c) ? c.map(p => (typeof p === "string" ? p : p?.text || "")).join("\\n") : "";
+        if (text.trim()) { lastAssistantText = text; break; }
+      }
+    }
+    const result = await runStopCheck({
+      provider: "omp",
+      event: "session_stop",
+      cwd: ctx?.cwd || process.cwd(),
+      session_id: sessionId,
+      stop_hook_active: Boolean(event.stop_hook_active),
+      hadToolCalls: stat.hadToolCalls,
+      hadFileEdits: stat.hadFileEdits,
+      hadDelegation: stat.hadDelegation,
+      lastAssistantText,
+    });
+    if (result) return result;
+  });` : "";
   return `${OWNERSHIP}
 ${CONFIG_PREFIX}${JSON.stringify({ bin: plan.hook.command, args: plan.hook.args })}
 import { spawn } from "node:child_process";
@@ -175,16 +255,18 @@ function recall(payload) {
     child.stdin.end(JSON.stringify(payload));
   });
 }
-
-export default function omeRecall(pi) {
+${stopHelper}
+export default function omeRecall(pi) {${stopState}
   pi.on("before_agent_start", async (event, ctx) => {
-    const { context, count } = await recall({ provider: "omp", prompt: event.prompt, cwd: ctx.cwd, session_id: ctx.sessionManager.getSessionId() });
+    const sessionId = ctx.sessionManager.getSessionId();${plan.includeStop ? `
+    turnStats.set(sessionId, { hadToolCalls: false, hadFileEdits: false, hadDelegation: false });` : ""}
+    const { context, count } = await recall({ provider: "omp", prompt: event.prompt, cwd: ctx.cwd, session_id: sessionId });
     if (context === undefined) return;
     if (count > 0 && ctx.mode === "tui" && ctx.hasUI) {
       ctx.ui.notify(\`OME · 已注入 \${count} 张基线卡\`, "info");
     }
     return { message: { customType: "ome-recall", content: context, display: false } };
-  });
+  });${stopListeners}
 }
 `;
 }

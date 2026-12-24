@@ -124,6 +124,10 @@ export const ConfigSchema = z.object({
         enabled: z.boolean().default(false),
       }).default({}),
     }).default({}),
+    stopReview: z.object({
+      enabled: z.boolean().default(false),
+      mode: z.enum(["all-recalled", "high-or-active"]).default("all-recalled"),
+    }).default({}),
   }).default({}),
   codex: z.object({
     sessionsDir: z.string().nullable().default(null),
@@ -393,6 +397,10 @@ export const HookEventSchema = z.object({
   rendered: z.boolean().default(false),
   contextTruncated: z.boolean().default(false),
   deliveryStatus: z.enum(["unknown"]).default("unknown"),
+  recallBudgetMs: z.number().int().positive().optional(),
+  timedOut: z.boolean().optional(),
+  degraded: z.boolean().optional(),
+  contextHash: z.string().nullable().optional(),
   // Deprecated compatibility alias. It means context was rendered, not that a
   // host or model consumed it.
   injected: z.boolean().default(false),

@@ -69,6 +69,10 @@ export function createDefaultConfig(dataDir: string): Config {
         omp: { enabled: false },
         agy: { enabled: false },
       },
+      stopReview: {
+        enabled: false,
+        mode: "all-recalled",
+      },
     },
     codex: {
       sessionsDir: null,

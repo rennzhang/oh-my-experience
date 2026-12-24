@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { readJson, withLock, writeJsonAtomic } from "../../../../core/src/storage.js";
 
-type HookOptions = { agyHome?: string; t3Home?: string | null; bin?: string; dataDir?: string | null; dryRun?: boolean };
+type HookOptions = { agyHome?: string; t3Home?: string | null; bin?: string; dataDir?: string | null; dryRun?: boolean; includeStop?: boolean };
 type HookConfig = Record<string, unknown>;
 const hookGroup = "oh-my-experience";
 
@@ -70,7 +70,7 @@ export function uninstallAgyHook(options: HookOptions = {}) {
   return updateHook(options, false);
 }
 
-function updateSingleTarget(target: string, hook: { type: string; command: string; timeout: number }, install: boolean) {
+function updateSingleTarget(target: string, hook: { type: string; command: string; timeout: number }, install: boolean, includeStop: boolean) {
   const configDir = path.dirname(target);
   return withLock(configDir, "ome-agy-hook", () => {
     const config = readConfig(target);
@@ -79,28 +79,30 @@ function updateSingleTarget(target: string, hook: { type: string; command: strin
       throw new Error(`Antigravity hook group '${hookGroup}' is not OME-managed: ${target}`);
     }
     if (install) {
-      config[hookGroup] = { PreInvocation: [hook] };
+      config[hookGroup] = includeStop ? { PreInvocation: [hook], Stop: [hook] } : { PreInvocation: [hook] };
       fs.mkdirSync(configDir, { recursive: true });
       writeJsonAtomic(target, config);
     } else if (group !== undefined) {
       delete config[hookGroup];
       writeJsonAtomic(target, config);
     }
-    return { target, installed: install, uninstalled: !install && group !== undefined };
+    return { target, installed: install, uninstalled: !install && group !== undefined, stopInstalled: install && includeStop };
   });
 }
 
 function updateHook(options: HookOptions, install: boolean) {
   const plan = agyHookPlan(options);
   if (options.dryRun) return { ...agyHookStatus(options), dryRun: true };
-  const primary = updateSingleTarget(plan.target, plan.hook, install);
+  const includeStop = Boolean(options.includeStop);
+  const primary = updateSingleTarget(plan.target, plan.hook, install, includeStop);
   const t3Profiles = targetProfiles(options).map((profileRoot) =>
-    updateSingleTarget(path.join(profileRoot, "config", "hooks.json"), plan.hook, install),
+    updateSingleTarget(path.join(profileRoot, "config", "hooks.json"), plan.hook, install, includeStop),
   );
   return {
     ...plan,
     installed: primary.installed,
     uninstalled: primary.uninstalled,
+    stopInstalled: primary.stopInstalled,
     ...(t3Profiles.length ? { t3Profiles } : {}),
   };
 }
@@ -111,13 +113,21 @@ function readConfig(target: string): HookConfig {
   return config;
 }
 
+function isManagedAgyHookEntry(entry: unknown): entry is { type: string; command: string; timeout?: number } {
+  if (!isObject(entry) || entry.type !== "command" || typeof entry.command !== "string") return false;
+  return /^[\s\S]+ hook run --provider agy --json(?: --data-dir [\s\S]+)?$/.test(entry.command);
+}
+
 function managedHook(group: unknown) {
-  if (!isObject(group) || Object.keys(group).length !== 1) return null;
+  if (!isObject(group)) return null;
+  const keys = Object.keys(group);
+  if (keys.length === 0 || keys.some((key) => key !== "PreInvocation" && key !== "Stop")) return null;
   const hooks = group.PreInvocation;
-  if (!Array.isArray(hooks) || hooks.length !== 1) return null;
-  const [hook] = hooks;
-  if (!isObject(hook) || hook.type !== "command" || typeof hook.command !== "string") return null;
-  return /^[\s\S]+ hook run --provider agy --json(?: --data-dir [\s\S]+)?$/.test(hook.command) ? hook : null;
+  if (!Array.isArray(hooks) || hooks.length !== 1 || !isManagedAgyHookEntry(hooks[0])) return null;
+  if (group.Stop !== undefined) {
+    if (!Array.isArray(group.Stop) || group.Stop.length !== 1 || !isManagedAgyHookEntry(group.Stop[0])) return null;
+  }
+  return hooks[0];
 }
 
 function isObject(value: unknown): value is HookConfig {

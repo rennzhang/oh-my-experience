@@ -47,6 +47,11 @@ import {
   resolveHookDegradedNotice,
   resolveSessionCollapsedCards,
 } from "../../core/src/decisions-cache.js";
+import {
+  isStopHookPayload,
+  recordPromptRecallForStop,
+  runStopReview,
+} from "./stop-review.js";
 const MAX_LOGGED_CANDIDATES = 8;
 
 type HookPayload = Record<string, any>;
@@ -54,7 +59,7 @@ type HookPayload = Record<string, any>;
 export async function runHook({ dataDir = defaultDataDir(), input = null, provider }: {
   dataDir?: string;
   input?: HookPayload | null;
-  provider?: "agy";
+  provider?: string;
 } = {}) {
   const started = Date.now();
   let payload = input;
@@ -62,7 +67,19 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
   let saveRawPrompt = false;
   try {
     if (!payload) payload = JSON.parse(await readStdin());
+    if (isStopHookPayload(payload)) {
+      const resolvedProvider = provider || normalizeHookPayload(payload || {}).provider;
+      const config = loadConfig(dataDir);
+      return runStopReview({
+        dataDir,
+        provider: resolvedProvider,
+        payload: payload || {},
+        config,
+        started,
+      });
+    }
     const normalized = normalizeHookPayload(provider === "agy" ? normalizeAgyPayload(payload) : payload || {});
+    if (provider) normalized.provider = provider;
     const prompt = normalized.prompt || "";
     rawPrompt = prompt;
     if (!prompt) return successOutput("");
@@ -100,6 +117,21 @@ export async function runHook({ dataDir = defaultDataDir(), input = null, provid
       collapsedCardKeys,
     });
     commitSessionCollapsedCards(dataDir, normalized.sessionId, matches, renderedCardKeys, collapsedCardKeys);
+    recordPromptRecallForStop(dataDir, {
+      provider: normalized.provider,
+      sessionId: normalized.sessionId,
+      turnId: normalized.turnId,
+      cards: matches.map((match) => ({
+        id: match.card.id,
+        title: match.card.title,
+        policy: match.card.recallPolicy || "should",
+        risk: match.card.risk || "medium",
+        summary: match.card.summary,
+        category: match.card.category,
+        appliesTo: match.card.appliesTo,
+        topics: match.card.topics,
+      })),
+    });
     const menuConfig = config.retrieval.menu;
     const menuOffered = menuConfig.enabled
       && shouldOfferRecallMenu(matches, config.retrieval.minScore, menuConfig.scoreMargin);

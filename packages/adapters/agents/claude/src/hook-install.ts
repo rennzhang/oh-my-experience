@@ -8,6 +8,7 @@ type HookInstallOptions = {
   bin?: string;
   dataDir?: string | null;
   dryRun?: boolean;
+  includeStop?: boolean;
 };
 
 type HookSettings = Record<string, any>;
@@ -24,7 +25,7 @@ export function claudeHookPlan({ claudeHome = path.join(os.homedir(), ".claude")
     target,
     hook: {
       type: "command",
-      command: `${shellArg(bin)} hook run --json${optionsDataDir({ dataDir })}`,
+      command: `${shellArg(bin)} hook run --provider claude --json${optionsDataDir({ dataDir })}`,
       timeout: 5,
     },
   };
@@ -38,8 +39,8 @@ export function installClaudeHook(options: HookInstallOptions = {}) {
   const root = String(plan.root);
   const hook = plan.hook as HookSettings;
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  writeJsonAtomic(target, mergeHook(readSettings(target), hook), root);
-  return { ...plan, installed: true };
+  writeJsonAtomic(target, mergeHook(readSettings(target), hook, Boolean(options.includeStop)), root);
+  return { ...plan, installed: true, stopInstalled: Boolean(options.includeStop) };
 }
 
 export function uninstallClaudeHook(options: HookInstallOptions = {}) {
@@ -76,9 +77,19 @@ function readSettings(target: string): HookSettings {
   return JSON.parse(fs.readFileSync(target, "utf8"));
 }
 
-function mergeHook(settings: HookSettings, hook: HookSettings): HookSettings {
+function mergeHook(settings: HookSettings, hook: HookSettings, includeStop: boolean): HookSettings {
   const next = { ...settings, hooks: { ...(settings.hooks || {}) } };
-  const entries: HookEntry[] = Array.isArray(next.hooks.UserPromptSubmit) ? next.hooks.UserPromptSubmit : [];
+  next.hooks.UserPromptSubmit = mergeEventEntries(next.hooks.UserPromptSubmit, hook);
+  if (includeStop) {
+    next.hooks.Stop = mergeEventEntries(next.hooks.Stop, hook);
+  } else if (next.hooks.Stop) {
+    next.hooks.Stop = removeOmeHooks(next.hooks.Stop, String(hook.command));
+  }
+  return next;
+}
+
+function mergeEventEntries(rawEntries: unknown, hook: HookSettings): HookEntry[] {
+  const entries: HookEntry[] = Array.isArray(rawEntries) ? rawEntries : [];
   const cleaned = removeOmeHooks(entries, String(hook.command));
   const existing = cleaned.find((entry: HookEntry) => !entry.matcher);
   if (existing) {
@@ -87,13 +98,16 @@ function mergeHook(settings: HookSettings, hook: HookSettings): HookSettings {
   } else {
     cleaned.push({ hooks: [hook] });
   }
-  next.hooks.UserPromptSubmit = cleaned;
-  return next;
+  return cleaned;
 }
 
 function removeHook(settings: HookSettings, command: string): HookSettings {
-  if (!settings.hooks?.UserPromptSubmit) return settings;
-  settings.hooks.UserPromptSubmit = removeOmeHooks(settings.hooks.UserPromptSubmit, command);
+  if (settings.hooks?.UserPromptSubmit) {
+    settings.hooks.UserPromptSubmit = removeOmeHooks(settings.hooks.UserPromptSubmit, command);
+  }
+  if (settings.hooks?.Stop) {
+    settings.hooks.Stop = removeOmeHooks(settings.hooks.Stop, command);
+  }
   return settings;
 }
 

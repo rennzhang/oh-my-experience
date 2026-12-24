@@ -42,6 +42,18 @@ export function selectedProviders(args: ParsedArgs): string[] {
 }
 
 export function hookInstallOptions(dataDir: string, args: ParsedArgs) {
+  let includeStop = false;
+  if (args.flags["no-stop-review"]) {
+    includeStop = false;
+  } else if (args.flags["stop-review"]) {
+    includeStop = true;
+  } else {
+    try {
+      includeStop = Boolean(loadConfig(dataDir).hooks?.stopReview?.enabled);
+    } catch {
+      includeStop = false;
+    }
+  }
   return {
     dryRun: Boolean(args.flags["dry-run"]),
     codexHome: codexHome(args),
@@ -51,6 +63,7 @@ export function hookInstallOptions(dataDir: string, args: ParsedArgs) {
     agyHome: agyHome(args),
     bin: args.flags.bin || "ome",
     dataDir,
+    includeStop,
   };
 }
 
