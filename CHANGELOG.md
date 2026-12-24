@@ -8,6 +8,14 @@ contributors, or release safety.
 
 ## Unreleased
 
+## 0.7.2 — 2026-12-24
+
+### Added
+
+- Opt-in post-turn `Stop` self-review hook across Codex (`Stop`), Claude (`Stop`), Antigravity (`PostAgentResponse`), and OMP (`session_stop`), controlled via `hooks.stopReview.enabled` (default `false`) and `hooks.stopReview.mode` (`all-recalled` or `high-or-active`).
+- Configurable hook mounting in `ome init` and `ome hook install`: pre-invocation recall hooks remain required, while `Stop` hooks are opt-in via config (`hooks.stopReview.enabled`) or explicit `--stop-review` / `--no-stop-review` flags.
+- Activity-aware `Stop` filtering and anti-loop guard: skips turns where recalled cards were already cited (`> OME · ...`), skips edit/delegation-only cards on read-only turns, skips casual zero-tool turns unless a `must` card was recalled, enforces single-fire per turn (`stop_hook_active` / `already-reviewed`), and records `kind: "hook-stop"` telemetry in `events.jsonl`.
+
 ## 0.7.1 — 2026-12-16
 
 ### Changed
