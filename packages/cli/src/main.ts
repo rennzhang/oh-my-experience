@@ -481,7 +481,7 @@ function validateInitFlags(args: ParsedArgs) {
     "force",
     "interactive",
     "json",
-    "no-hook",
+    "no-hook", "stop-review", "no-stop-review",
     "no-interactive",
     "provider",
     "providers",
