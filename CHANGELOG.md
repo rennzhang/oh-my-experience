@@ -8,6 +8,16 @@ contributors, or release safety.
 
 ## Unreleased
 
+## 0.7.3 — 2026-12-24
+
+### Fixed
+
+- Pass `hooks.stopReview.enabled` (`includeStop`) when `ome doctor` verifies managed OMP extensions and Antigravity CLI (`agy`) hooks so enabled `Stop` self-review installations pass health checks cleanly.
+
+### Documentation
+
+- Aligned English and Chinese docs (`config`, `cli`, `hook-events`, `hook-runtime`, `setup`), `README.md` / `README.zh-CN.md`, bundled skill references, and `llms*.txt` around required pre-invocation hooks, opt-in `Stop` self-review (`hooks.stopReview`, `--stop-review` / `--no-stop-review`, `hook-stop` telemetry), and all 5 providers (Codex, Claude, Cursor, OMP, AGY).
+
 ## 0.7.2 — 2026-12-24
 
 ### Added
