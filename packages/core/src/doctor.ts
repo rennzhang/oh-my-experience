@@ -309,10 +309,11 @@ function checkHook(config: Config | null, { codexHome, claudeHome, cursorHome, o
   if (config?.hooks?.providers?.cursor?.enabled) {
     checkProviderHook("Cursor", path.join(cursorHome, "hooks.json"), "flat-before-submit-prompt", errors);
   }
-  if (config?.hooks?.providers?.omp?.enabled) checkOmpHook(ompHome, dataDir, errors);
+  const includeStop = Boolean(config?.hooks?.stopReview?.enabled);
+  if (config?.hooks?.providers?.omp?.enabled) checkOmpHook(ompHome, dataDir, includeStop, errors);
   if (config?.hooks?.providers?.agy?.enabled) {
     try {
-      const status = agyHookStatus({ agyHome, dataDir });
+      const status = agyHookStatus({ agyHome, dataDir, includeStop });
       if (!status.installed) errors.push(`Antigravity CLI hook enabled but its OME command is missing or invalid: ${status.target}`);
     } catch (error) {
       errors.push(`Antigravity CLI hook inspection failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -321,9 +322,9 @@ function checkHook(config: Config | null, { codexHome, claudeHome, cursorHome, o
   checkDuplicateCursorClaudeHooks(cursorHome, claudeHome, warnings);
 }
 
-function checkOmpHook(ompHome: string | undefined, dataDir: string, errors: string[]): void {
+function checkOmpHook(ompHome: string | undefined, dataDir: string, includeStop: boolean, errors: string[]): void {
   try {
-    const options = { ompHome, dataDir };
+    const options = { ompHome, dataDir, includeStop };
     const status = ompHookStatus(options);
     if (status.conflict || status.installed && !status.owned) {
       errors.push(`OMP hook enabled but extension is foreign or not OME-managed: ${status.target}`);

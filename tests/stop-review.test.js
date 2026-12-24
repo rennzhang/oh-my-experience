@@ -304,3 +304,22 @@ test("stop review skips already-cited cards, irrelevant edit-only cards on read-
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("doctor accepts OMP extension installed with includeStop when stopReview is enabled", async () => {
+  const { runDoctor } = await import("../dist/packages/core/src/doctor.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ome-stop-doctor-"));
+  const dataDir = path.join(root, "data");
+  const ompHome = path.join(root, "omp");
+  try {
+    initializeDataDir({ dataDir });
+    setConfigValue(dataDir, "hooks.providers.omp.enabled", "true");
+    setConfigValue(dataDir, "hooks.stopReview.enabled", "true");
+    installOmpHook({ ompHome, dataDir, bin: "/usr/local/bin/ome", includeStop: true });
+
+    const report = runDoctor(dataDir, { ompHome });
+    const ompErrors = report.errors.filter((e) => e.includes("OMP hook"));
+    assert.deepEqual(ompErrors, []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
