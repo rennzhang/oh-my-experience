@@ -7,24 +7,31 @@ status: active
 
 ## Goal
 
-Support Codex, Claude, and Cursor prompt-time recall through one provider-neutral runtime.
+Support Codex, Claude, Cursor, OMP (OhMyPi), and Antigravity CLI (`agy`) prompt-time recall — plus optional post-turn `Stop` self-review — through one provider-neutral runtime.
 
 The shared flow:
 
 ```text
 provider hook input
   -> provider adapter
-  -> normalized prompt.submit event
+  -> normalized prompt.submit event (required)
   -> retrieval engine
   -> context budget
   -> provider output adapter
   -> hook log
+
+optional post-turn stop input (when hooks.stopReview.enabled is true)
+  -> activity-aware filter (already-cited / irrelevant-to-turn / casual-turn)
+  -> single-fire anti-loop check (stop_hook_active / already-reviewed)
+  -> provider stop payload + hook-stop log
 ```
 
-## Normalized Event
+## Normalized Events
 
-The installed hook path currently uses `prompt.submit`. The canonical payload
-schema lives in [Hook Events](../reference/hook-events.md).
+Pre-invocation recall uses `prompt.submit` and is always required. Post-turn
+self-review (`stop.review`) is opt-in via `hooks.stopReview.enabled` (default
+`false`) or `ome init --stop-review` / `--no-stop-review`. The canonical
+payload schema lives in [Hook Events](../reference/hook-events.md).
 
 ## Codex Adapter
 

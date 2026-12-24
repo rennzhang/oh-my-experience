@@ -94,8 +94,24 @@ ome init --provider all               # Connect all supported agents
 
 Interactive `ome init` lets you choose `codex`, `claude`, `cursor`, `omp`, `agy`, `all`, or `none`.
 Codex is the best-tested path today, but OME is a hook-based recall layer, not
-a Codex-only tool. For each selected agent, OME installs the prompt-time hook
-and bundled skill. The wizard shows paths before writing.
+a Codex-only tool. For each selected agent, OME always installs the required
+prompt-time recall hook and bundled skill. The wizard shows paths before writing.
+
+### Optional Post-Turn Stop Self-Review
+
+Post-turn self-review hooks (`Stop` on Codex/Claude, `PostAgentResponse` on
+Antigravity CLI, `session_stop` on OMP) are **opt-in** and disabled by default
+(`hooks.stopReview.enabled: false`). When enabled, OME checks recalled cards
+against actual turn activity before the agent finishes (skipping already-cited
+cards, edit/delegation cards on read-only turns, and casual zero-tool turns)
+and enforces single-fire anti-loop protection.
+
+```bash
+ome config set hooks.stopReview.enabled true
+ome config set hooks.stopReview.mode all-recalled   # or high-or-active
+ome init --provider all --stop-review               # mount optional Stop hooks
+ome init --provider all --no-stop-review            # keep pre-hooks, remove Stop hooks
+```
 
 ## OMP (OhMyPi)
 

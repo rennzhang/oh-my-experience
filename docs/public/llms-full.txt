@@ -8,7 +8,7 @@ site.
 - /guides/quickstart - install, initialize, verify one recall explanation.
 - /guides/first-card - turn one real correction into an approved card.
 - /guides/examples - real prompt-time recall examples, including exact injected additional context.
-- /guides/setup - data directory, hook install, skill install, uninstall.
+- /guides/setup - data directory, required pre-hooks, optional `Stop` self-review hooks, skill install, uninstall (Codex, Claude, Cursor, OMP, AGY).
 - /guides/project-libraries - global dataDir, project libraries, and project-scoped global cards.
 - /guides/codex - Codex prompt-time recall setup and status checks.
 - /guides/claude - Claude prompt-time recall setup and status checks.
@@ -21,7 +21,7 @@ site.
 - /reference/cli - complete CLI command surface.
 - /reference/config - configuration schema and data directory behavior.
 - /reference/card-schema - experience card fields and lifecycle.
-- /reference/hook-events - hook event log shape.
+- /reference/hook-events - `prompt.submit` and optional `stop.review` (`hook-stop`) event log shapes.
 
 ## Deep dives
 

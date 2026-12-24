@@ -1,6 +1,6 @@
 # Oh My Experience
 
-Oh My Experience is a local-first experience layer for AI coding agents. It turns real Codex, Claude, and Cursor work into approved experience cards, then can recall relevant approved lessons at prompt time through local hooks.
+Oh My Experience is a local-first experience layer for AI coding agents. It turns real Codex, Claude, Cursor, OMP (OhMyPi), and Antigravity CLI work into approved experience cards, recalls relevant lessons at prompt time through required pre-invocation hooks, and optionally checks card adherence before turn completion via opt-in `Stop` self-review hooks.
 
 ## Start here
 
@@ -19,7 +19,9 @@ Oh My Experience is a local-first experience layer for AI coding agents. It turn
 - Experience card lifecycle: candidate -> draft -> active -> archived.
 - `dataDir` is the global library; optional project libraries live at `<project-root>/.oh-my-experience/`.
 - Global cards can still be scoped by project metadata without adding files to a repository.
-- Prompt-time recall happens through Codex, Claude, and Cursor prompt-submit hooks.
+- Prompt-time recall happens through required pre-invocation hooks across Codex, Claude, Cursor, OMP (OhMyPi), and Antigravity CLI (`agy`).
+- Post-turn `Stop` self-review hooks (`Stop` / `PostAgentResponse` / `session_stop`) are opt-in via `hooks.stopReview.enabled` (default `false`) or `ome init --stop-review` / `--no-stop-review`, with activity-aware filtering and single-fire anti-loop protection.
+- Optional local semantic recall (`ome semantic install`) and local review workbench (`ome ui`) stay offline and opt-in.
 - Deep retrospectives should build a temporary Codex/Claude user-only evidence index before Agent query expansion and context replay.
 - During retrospectives, matched subject-area cards are overlap signals, not source evidence or final used-card disclosures.
 - Before adding a new card, compare it with active cards and record candidate and adjacent-card actions separately.

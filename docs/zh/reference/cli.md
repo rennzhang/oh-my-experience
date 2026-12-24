@@ -34,13 +34,17 @@ ome init --provider all
 ome init --provider cursor
 ome init --provider omp
 ome init --provider agy
+ome init --stop-review
+ome init --no-stop-review
 ome init --no-hook
 ome init --reset-config
 ```
 
-`ome init` 可以重复运行。它会安装 OME 经验库，并给每个选中的 Agent 安装提示词阶段
-hook 和对应 skill。`--no-hook` 只初始化或更新经验库，不安装 hook 或 skill。
-`--reset-config` 只恢复运行配置，不删除经验、来源索引或复盘 run。
+`ome init` 可以重复运行。它会安装 OME 经验库，并给每个选中的 Agent 必挂前置
+prompt-time 召回 hook 和对应 skill。后置 `Stop` 自检钩子默认跟随
+`hooks.stopReview.enabled`（默认 `false`），也可用 `--stop-review` /
+`--no-stop-review` 显式开关。`--no-hook` 只初始化或更新经验库，不安装 hook 或
+skill。`--reset-config` 只恢复运行配置，不删除经验、来源索引或复盘 run。
 
 OMP 使用 `ome init --provider omp`。初始化、hook status、doctor 和卸载均支持
 `--omp-home <Agent目录>`；`--provider all` 包含 OMP。目录和 profile 规则见

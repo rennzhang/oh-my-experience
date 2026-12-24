@@ -12,19 +12,22 @@ status: active
 
 ```text
 prompt.submit
+stop.review  （可选，由 hooks.stopReview.enabled 控制）
 ```
 
 ## Prompt Submit
 
-用于用户提交提示词时的提示词阶段召回。
+用于用户提交提示词时的前置召回（启用任意 provider 时始终必挂）。
 
 Provider 映射：
 
-| Provider | Native event | Normalized event |
+| Provider | 前置召回（必挂） | 回合后自检（可选） |
 | --- | --- | --- |
-| Codex | Codex hook input | `prompt.submit` |
-| Claude | `UserPromptSubmit` | `prompt.submit` |
-| OMP (OhMyPi) | `before_agent_start` | `prompt.submit` |
+| Codex | `UserPromptSubmit` -> `prompt.submit` | `Stop` -> `stop.review` |
+| Claude | `UserPromptSubmit` -> `prompt.submit` | `Stop` -> `stop.review` |
+| Cursor | `beforeSubmitPrompt` -> `prompt.submit` | — |
+| OMP (OhMyPi) | `before_agent_start` -> `prompt.submit` | `session_stop` -> `stop.review` |
+| Antigravity CLI (`agy`) | `PreInvocation` -> `prompt.submit` | `PostAgentResponse` -> `stop.review` |
 
 OMP 将 `before_agent_start` 规范化为同一 `prompt.submit` 事件。
 扩展把运行时返回的 `additionalContext` 加入当前回合，不改 `prompt` 或
@@ -188,3 +191,31 @@ snapshot 与累计历史 events 分开。
 
 Hook 日志写入全局 `dataDir`。项目经验库只参与召回读取，prompt-time match 和 hook
 路径不会写项目 events。
+
+## 回合后自检（`hook-stop`）
+
+开启可选回合后自检（`hooks.stopReview.enabled: true`）后，运行时会向全局
+`events.jsonl` 写入独立的 `kind: "hook-stop"` 记录：
+
+```json
+{
+  "id": "uuid",
+  "kind": "hook-stop",
+  "schemaVersion": 1,
+  "provider": "codex",
+  "sessionId": "optional-session-id",
+  "turnId": "optional-turn-id",
+  "mode": "all-recalled",
+  "decision": "block",
+  "skipReason": null,
+  "recalledCardIds": ["browser-validation"],
+  "reviewedCardIds": ["browser-validation"],
+  "latencyMs": 4,
+  "createdAt": "2026-12-24T03:00:00.000Z"
+}
+```
+
+`decision` 取值为 `"block"`（触发单次自检拦截）或 `"skip"`；常见 `skipReason` 包括
+`"disabled"`、`"reentry"`、`"already-reviewed"`、`"no-recalled-cards"`、
+`"no-matching-tier"`、`"already-cited"`、`"irrelevant-to-turn"` 和
+`"casual-turn"`。

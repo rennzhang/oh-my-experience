@@ -49,7 +49,20 @@ status: active
       },
       "claude": {
         "enabled": false
+      },
+      "cursor": {
+        "enabled": false
+      },
+      "omp": {
+        "enabled": false
+      },
+      "agy": {
+        "enabled": false
       }
+    },
+    "stopReview": {
+      "enabled": false,
+      "mode": "all-recalled"
     }
   },
   "sessions": {
@@ -90,6 +103,15 @@ status: active
 `maxChars` 预算包含页头、换行和卡片条目。
 
 放不进预算的卡整张省略。`ome experience baseline` 会列出成员和当前预算占用。
+
+`hooks.stopReview` 控制可选的回合后自检钩子（Codex `Stop`、Claude `Stop`、Antigravity `PostAgentResponse`、OMP `session_stop`）。前置召回钩子始终必挂，后置自检钩子默认关闭：
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `hooks.stopReview.enabled` | `false` | 是否允许挂载并执行后置自检钩子 |
+| `hooks.stopReview.mode` | `"all-recalled"` | `"all-recalled"`（检查本轮所有召回卡）或 `"high-or-active"`（仅检查 `must` / 高风险卡） |
+
+修改 `hooks.stopReview.enabled` 后，重跑 `ome init --provider <agent>`（或显式传 `--stop-review` / `--no-stop-review`）即可同步宿主里的后置钩子挂载状态。
 
 ## 编辑规则
 

@@ -41,15 +41,20 @@ ome init --provider all
 ome init --provider cursor
 ome init --provider omp
 ome init --provider agy
+ome init --stop-review
+ome init --no-stop-review
 ome init --no-hook
 ome init --reset-config
 ```
 
 `ome init` is safe to run more than once. It installs the OME library and, for
-each selected agent, the prompt-time hook plus bundled OME skill. `--no-hook`
-initializes or updates the library only; it does not install hooks or skills.
-`--reset-config` restores runtime config without deleting experiences, source
-indexes, or retrospective runs.
+each selected agent, the required prompt-time recall hook plus bundled OME
+skill. Optional post-turn `Stop` self-review hooks follow
+`hooks.stopReview.enabled` (default `false`) and can be explicitly toggled with
+`--stop-review` or `--no-stop-review`. `--no-hook` initializes or updates the
+library only; it does not install hooks or skills. `--reset-config` restores
+runtime config without deleting experiences, source indexes, or retrospective
+runs.
 
 OMP uses `ome init --provider omp`. `--omp-home <agent-directory>` selects
 its installation target for init, hook status, doctor, and uninstall;

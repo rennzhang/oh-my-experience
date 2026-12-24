@@ -55,7 +55,20 @@ Default path:
       },
       "claude": {
         "enabled": false
+      },
+      "cursor": {
+        "enabled": false
+      },
+      "omp": {
+        "enabled": false
+      },
+      "agy": {
+        "enabled": false
       }
+    },
+    "stopReview": {
+      "enabled": false,
+      "mode": "all-recalled"
     }
   },
   "sessions": {
@@ -116,6 +129,20 @@ ome semantic status
 ome semantic index --cwd /path/to/project
 ome config set retrieval.semantic.enabled true
 ```
+
+`hooks.stopReview` controls the optional post-turn self-review hook (Codex
+`Stop`, Claude `Stop`, Antigravity `PostAgentResponse`, and OMP `session_stop`).
+Pre-invocation recall hooks are always installed for enabled providers;
+`Stop` hooks are opt-in:
+
+| Key | Default | Accepted values |
+| --- | --- | --- |
+| `hooks.stopReview.enabled` | `false` | Boolean. Controls whether `ome init` mounts post-turn `Stop` hooks and whether runtime evaluates `Stop` events. |
+| `hooks.stopReview.mode` | `"all-recalled"` | `"all-recalled"` (check every recalled card) or `"high-or-active"` (only `must` / `high`-risk cards). |
+
+After changing `hooks.stopReview.enabled`, rerun `ome init --provider <agent>`
+(or pass `--stop-review` / `--no-stop-review`) to mount or remove the host's
+post-turn hook entry.
 
 `install` is the only semantic command that downloads model assets. Setting
 `enabled` does not install anything, and prompt-time recall never downloads a

@@ -89,7 +89,20 @@ ome init --provider all               # 接入所有支持的 agent
 
 交互式 `ome init` 会让你选择 `codex`、`claude`、`cursor`、`omp`、`agy`、`all` 或 `none`。Codex 是当前验证
 最充分的路径，但 OME 是基于 hook 的召回层，不是 Codex 专用工具。向导会在写入前展示
-写入路径。对每个选中的 Agent，OME 都会安装 prompt-time hook 和内置 skill。
+写入路径。对每个选中的 Agent，OME 都会必挂前置 prompt-time 召回 hook 和内置 skill。
+
+### 可选回合后自检（Stop Hook）
+
+后置自检钩子（Codex/Claude `Stop`、Antigravity CLI `PostAgentResponse`、OMP
+`session_stop`）**默认关闭**（`hooks.stopReview.enabled: false`），属于按需开启的可选能力。
+开启后，OME 会在 Agent 结束前按本轮真实工具活动检查召回卡（自动跳过已引用卡、纯只读轮次的编辑/派发类卡以及无工具闲聊轮次），并强制单次防循环：
+
+```bash
+ome config set hooks.stopReview.enabled true
+ome config set hooks.stopReview.mode all-recalled   # 或 high-or-active
+ome init --provider all --stop-review               # 挂载可选后置钩子
+ome init --provider all --no-stop-review            # 仅保留前置必挂钩子，移除后置钩子
+```
 
 ## OMP (OhMyPi)
 

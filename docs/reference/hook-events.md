@@ -12,19 +12,22 @@ runtime.
 
 ```text
 prompt.submit
+stop.review  (opt-in via hooks.stopReview.enabled)
 ```
 
 ## Prompt Submit
 
-Used for prompt-time recall when a user submits a prompt.
+Used for prompt-time recall when a user submits a prompt (always required when a provider is enabled).
 
 Provider mappings:
 
-| Provider | Native event | Normalized event |
+| Provider | Pre-invocation (required) | Post-turn self-review (optional) |
 | --- | --- | --- |
-| Codex | Codex hook input | `prompt.submit` |
-| Claude | `UserPromptSubmit` | `prompt.submit` |
-| OMP (OhMyPi) | `before_agent_start` | `prompt.submit` |
+| Codex | `UserPromptSubmit` -> `prompt.submit` | `Stop` -> `stop.review` |
+| Claude | `UserPromptSubmit` -> `prompt.submit` | `Stop` -> `stop.review` |
+| Cursor | `beforeSubmitPrompt` -> `prompt.submit` | — |
+| OMP (OhMyPi) | `before_agent_start` -> `prompt.submit` | `session_stop` -> `stop.review` |
+| Antigravity CLI (`agy`) | `PreInvocation` -> `prompt.submit` | `PostAgentResponse` -> `stop.review` |
 
 OMP maps `before_agent_start` to the same `prompt.submit` runtime event.
 Its extension delivers the returned `additionalContext` without rewriting
@@ -213,3 +216,31 @@ and project-card event for historical analysis. Compatibility fields such as
 
 Hook logs are written to the global `dataDir`. Project libraries are read for
 recall, but prompt-time match and hook paths do not write project events.
+
+## Stop Self-Review (`hook-stop`)
+
+Opt-in post-turn self-review (`hooks.stopReview.enabled: true`) writes a
+separate `kind: "hook-stop"` record to the global `events.jsonl`:
+
+```json
+{
+  "id": "uuid",
+  "kind": "hook-stop",
+  "schemaVersion": 1,
+  "provider": "codex",
+  "sessionId": "optional-session-id",
+  "turnId": "optional-turn-id",
+  "mode": "all-recalled",
+  "decision": "block",
+  "skipReason": null,
+  "recalledCardIds": ["browser-validation"],
+  "reviewedCardIds": ["browser-validation"],
+  "latencyMs": 4,
+  "createdAt": "2026-12-24T03:00:00.000Z"
+}
+```
+
+Possible `decision` values are `"block"` (single-fire self-review prompt
+returned) and `"skip"`. Common `skipReason` values include `"disabled"`,
+`"reentry"`, `"already-reviewed"`, `"no-recalled-cards"`, `"no-matching-tier"`,
+`"already-cited"`, `"irrelevant-to-turn"`, and `"casual-turn"`.

@@ -25,6 +25,9 @@ ome init --provider claude
 ome init --provider all
 ome init --provider cursor
 ome init --provider omp
+ome init --provider agy
+ome init --stop-review
+ome init --no-stop-review
 ome init --no-hook
 ome init --reset-config
 ```
@@ -34,6 +37,7 @@ Rules:
 - `ome init` can be rerun.
 - A real interactive terminal opens the setup flow.
 - CI, pipes, and agent runners skip interaction and use flags/defaults.
+- Pre-invocation recall hooks are always required when a provider is enabled; optional post-turn `Stop` self-review hooks follow `hooks.stopReview.enabled` (default `false`) or explicit `--stop-review` / `--no-stop-review`.
 - `--no-hook` initializes or updates the library only; it does not install an agent hook or OME skill.
 - `--reset-config` restores runtime config without deleting experiences, source indexes, or reflect runs.
 - Select `claude`, `cursor`, `omp`, or `agy` with `ome init --provider <agent>`. `ome init --provider all` connects Codex, Claude, Cursor, OMP, and Antigravity CLI.

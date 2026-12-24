@@ -8,24 +8,30 @@ status: active
 
 ## 目标
 
-用一套 provider-neutral 运行时支持 Codex、Claude 和 Cursor 的提示词阶段召回。
+用一套 provider-neutral 运行时支持 Codex、Claude、Cursor、OMP（OhMyPi）和 Antigravity CLI（`agy`）的前置召回，并支持可选的回合后 `Stop` 自检。
 
 共享流程：
 
 ```text
 provider hook input
   -> provider adapter
-  -> normalized prompt.submit event
+  -> normalized prompt.submit event（前置必挂）
   -> retrieval engine
   -> context budget
   -> provider output adapter
   -> hook log
+
+可选回合后 stop input（开启 hooks.stopReview.enabled 时）
+  -> 活动感知过滤（跳过已引用 / 与本轮动作无关 / 无工具闲聊）
+  -> 单次防循环闸门（stop_hook_active / already-reviewed）
+  -> provider stop payload + hook-stop 日志
 ```
 
 ## 规范化事件
 
-已安装 hook 路径当前使用 `prompt.submit`。规范 payload schema 见
-[Hook Events](../reference/hook-events.md)。
+前置召回使用 `prompt.submit` 且始终必挂；回合后自检（`stop.review`）默认关闭，通过
+`hooks.stopReview.enabled` 或 `ome init --stop-review` / `--no-stop-review` 按需启用。
+规范 payload schema 见 [Hook Events](../reference/hook-events.md)。
 
 ## Codex Adapter
 

@@ -69,7 +69,7 @@ OME 把它们移出常驻上下文，只在任务匹配时召回。
 
 - 本地优先：prompt 阶段召回不走网络。
 - 先审批再召回：经验卡遵循 `candidate -> draft -> active -> archived`。
-- Codex、Claude、Cursor、OMP（OhMyPi）和 Antigravity CLI 的 hook 共用同一套本地召回逻辑。
+- Codex、Claude、Cursor、OMP（OhMyPi）和 Antigravity CLI 的 hook 共用同一套本地运行时（前置召回钩子必挂，后置 `Stop` 自检钩子默认关闭，可通过 `hooks.stopReview.enabled` 或 `--stop-review` 按需开启）。
 - 原生 Codex/Claude user-only 证据索引，用于复盘深扫。
 - 支持全局经验库，也支持项目根目录 `.oh-my-experience/`。
 - 可解释召回：能看到命中的卡、分数、原因和压入上下文。
