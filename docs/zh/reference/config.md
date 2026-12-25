@@ -109,7 +109,7 @@ status: active
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `hooks.stopReview.enabled` | `false` | 是否允许挂载并执行后置自检钩子 |
-| `hooks.stopReview.mode` | `"all-recalled"` | `"all-recalled"`（检查本轮所有召回卡）或 `"high-or-active"`（仅检查 `must` / 高风险卡） |
+| `hooks.stopReview.mode` | `"all-recalled"` | `"all-recalled"`（检查所有相关召回卡）或 `"high-or-active"`（仅在命中 `must` / 高风险卡，或本轮有真实文件修改/子代理派发时触发）；中/低风险卡在同一会话内最多自检 1 次。 |
 
 修改 `hooks.stopReview.enabled` 后，重跑 `ome init --provider <agent>`（或显式传 `--stop-review` / `--no-stop-review`）即可同步宿主里的后置钩子挂载状态。
 

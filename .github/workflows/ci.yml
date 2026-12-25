@@ -44,7 +44,7 @@ jobs:
       - run: npm pack --dry-run
       - name: Tarball install smoke
         run: |
-          TARBALL="$(npm pack --silent)"
+          TARBALL="$(npm pack --silent | tail -n 1)"
           SMOKE_DIR="$(mktemp -d)"
           DATA_DIR="$(mktemp -d)"
           CONFIG_HOME="$(mktemp -d)"

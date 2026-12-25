@@ -48,6 +48,7 @@ interface StopSessionRecord {
   updatedAt: string;
   reviewed: boolean;
   cards: RecalledStopCard[];
+  reviewedCardIds?: string[];
 }
 
 interface StopStateStore {
@@ -104,9 +105,23 @@ export function recordPromptRecallForStop(
   try {
     const store = readStopState(dataDir);
     const key = sessionKey(params.provider, params.sessionId);
+    const existingReviewed = Array.isArray(store.sessions[key]?.reviewedCardIds)
+      ? store.sessions[key]!.reviewedCardIds!
+      : [];
     if (!params.cards.length) {
       if (key in store.sessions) {
-        delete store.sessions[key];
+        if (existingReviewed.length > 0) {
+          store.sessions[key] = {
+            ...store.sessions[key]!,
+            turnId: params.turnId,
+            updatedAt: nowIso(),
+            reviewed: false,
+            cards: [],
+            reviewedCardIds: existingReviewed,
+          };
+        } else {
+          delete store.sessions[key];
+        }
         writeStopState(dataDir, store);
       }
       return;
@@ -118,6 +133,7 @@ export function recordPromptRecallForStop(
       updatedAt: nowIso(),
       reviewed: false,
       cards: params.cards.slice(0, 5),
+      reviewedCardIds: existingReviewed,
     };
     writeStopState(dataDir, store);
   } catch {
@@ -337,10 +353,15 @@ function isDelegationCard(card: RecalledStopCard): boolean {
   return /派发|多模型/.test(card.title);
 }
 
+function isHighRiskCard(card: RecalledStopCard): boolean {
+  return card.policy === "must" || card.risk === "high";
+}
+
 function filterCardsForStop(
   cards: RecalledStopCard[],
   activity: TurnActivity,
   mode: string,
+  previouslyReviewedIds: ReadonlySet<string>,
 ): { remaining: RecalledStopCard[]; skipReason: string | null } {
   // 1. Drop cards already explicitly cited/acknowledged via `> OME · ...` in the assistant reply.
   const uncited = cards.filter((card) => !isCardAlreadyCited(card, activity.lastAssistantText));
@@ -348,10 +369,16 @@ function filterCardsForStop(
     return { remaining: [], skipReason: "already-cited" };
   }
 
-  // 2. When real turn activity evidence is available, align cards against what actually happened.
-  let relevant = uncited;
+  // 2. Non-must/high cards only self-review once per session to prevent repetitive interruptions.
+  const fresh = uncited.filter((card) => isHighRiskCard(card) || !previouslyReviewedIds.has(card.id));
+  if (!fresh.length) {
+    return { remaining: [], skipReason: "already-reviewed-in-session" };
+  }
+
+  // 3. When real turn activity evidence is available, align cards against what actually happened.
+  let relevant = fresh;
   if (activity.evidenceAvailable) {
-    relevant = uncited.filter((card) => {
+    relevant = fresh.filter((card) => {
       if (card.policy === "must") return true;
       if (!activity.hadFileEdits && isEditOnlyCard(card)) return false;
       if (!activity.hadDelegation && isDelegationCard(card)) return false;
@@ -361,16 +388,17 @@ function filterCardsForStop(
       return { remaining: [], skipReason: "irrelevant-to-turn" };
     }
 
-    // 3. Pure casual turn (zero tool calls, no must card) should not interrupt normal conversation.
+    // 4. Pure casual turn (zero tool calls, no must card) should not interrupt normal conversation.
     if (!activity.hadToolCalls && !relevant.some((card) => card.policy === "must")) {
       return { remaining: [], skipReason: "casual-turn" };
     }
   }
 
-  // 4. Optional stricter mode: only must/high cards or active tool turns.
+  // 5. Optional stricter mode: only must/high cards or turns with real file edits / delegation.
   if (mode === "high-or-active") {
-    const hasHighRisk = relevant.some((card) => card.policy === "must" || card.risk === "high");
-    if (!hasHighRisk && !activity.hadToolCalls) {
+    const hasHighRisk = relevant.some((card) => isHighRiskCard(card));
+    const hasSubstantiveAction = activity.hadFileEdits || activity.hadDelegation;
+    if (!hasHighRisk && !hasSubstantiveAction) {
       return { remaining: [], skipReason: "mode-filtered" };
     }
   }
@@ -499,12 +527,15 @@ export function runStopReview({
   }
 
   const activity = inspectTurnActivity(provider, payload);
-  const { remaining, skipReason } = filterCardsForStop(record.cards, activity, mode);
+  const previouslyReviewed = new Set(Array.isArray(record.reviewedCardIds) ? record.reviewedCardIds : []);
+  const { remaining, skipReason } = filterCardsForStop(record.cards, activity, mode, previouslyReviewed);
   if (skipReason || !remaining.length) {
     return finishSkip(skipReason || "irrelevant-to-turn", allCardIds);
   }
 
+  const remainingIds = remaining.map((card) => card.id);
   record.reviewed = true;
+  record.reviewedCardIds = Array.from(new Set([...previouslyReviewed, ...remainingIds])).slice(-40);
   record.updatedAt = nowIso();
   try {
     writeStopState(dataDir, store);
@@ -512,7 +543,6 @@ export function runStopReview({
     // Best-effort persistence; native reentry flag still guards against loops.
   }
 
-  const remainingIds = remaining.map((card) => card.id);
   const reason = buildStopReviewReason(remaining);
   logStopEvent(dataDir, {
     provider,

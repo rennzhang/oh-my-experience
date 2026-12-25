@@ -241,6 +241,6 @@ separate `kind: "hook-stop"` record to the global `events.jsonl`:
 ```
 
 Possible `decision` values are `"block"` (single-fire self-review prompt
-returned) and `"skip"`. Common `skipReason` values include `"disabled"`,
-`"reentry"`, `"already-reviewed"`, `"no-recalled-cards"`, `"no-matching-tier"`,
+returned) and `"skip"`. Common `skipReason` values include `"disabled"`, `"reentry"`, `"already-reviewed"`,
+`"already-reviewed-in-session"`, `"no-recalled-cards"`, `"mode-filtered"`,
 `"already-cited"`, `"irrelevant-to-turn"`, and `"casual-turn"`.

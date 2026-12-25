@@ -323,3 +323,135 @@ test("doctor accepts OMP extension installed with includeStop when stopReview is
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("high-or-active skips read-only tool turns and deduplicates medium/low cards once per session", async () => {
+  const dataDir = tempDir("ome-stop-v3-");
+  try {
+    initializeDataDir({ dataDir });
+    setConfigValue(dataDir, "hooks.stopReview.enabled", "true");
+    setConfigValue(dataDir, "hooks.stopReview.mode", "high-or-active");
+
+    const { recordPromptRecallForStop } = await import("../dist/packages/hook-runtime/src/stop-review.js");
+    const medCard = {
+      id: "card-plan",
+      title: "方案阶段：先校正问题定义，再给多版方案",
+      policy: "should",
+      risk: "medium",
+      summary: "讨论方案给多版取舍",
+      appliesTo: ["inspect", "deliver"],
+      topics: ["planning"],
+    };
+    const mustCard = {
+      id: "card-must",
+      title: "必须交付结论本身",
+      policy: "must",
+      risk: "high",
+      summary: "直接交付结论本身",
+      appliesTo: ["deliver"],
+      topics: ["delivery"],
+    };
+
+    // Turn 1: read-only tool call with medium card under high-or-active -> skip (mode-filtered)
+    recordPromptRecallForStop(dataDir, { provider: "omp", sessionId: "s-v3", turnId: "t1", cards: [medCard] });
+    const readonlySkip = await runHook({
+      dataDir,
+      provider: "omp",
+      input: {
+        provider: "omp",
+        event: "session_stop",
+        session_id: "s-v3",
+        stop_hook_active: false,
+        hadToolCalls: true,
+        hadFileEdits: false,
+        hadDelegation: false,
+        lastAssistantText: "已查完现状并给出分析。",
+      },
+    });
+    assert.deepEqual(readonlySkip, {});
+
+    // Turn 2: actual file edit with same medium card -> blocks once
+    recordPromptRecallForStop(dataDir, { provider: "omp", sessionId: "s-v3", turnId: "t2", cards: [medCard] });
+    const editBlock = await runHook({
+      dataDir,
+      provider: "omp",
+      input: {
+        provider: "omp",
+        event: "session_stop",
+        session_id: "s-v3",
+        stop_hook_active: false,
+        hadToolCalls: true,
+        hadFileEdits: true,
+        hadDelegation: false,
+        lastAssistantText: "已修改文件。",
+      },
+    });
+    assert.equal(editBlock.continue, true);
+
+    // Turn 3: same medium card again in same session -> skip (already-reviewed-in-session)
+    recordPromptRecallForStop(dataDir, { provider: "omp", sessionId: "s-v3", turnId: "t3", cards: [medCard] });
+    const repeatSkip = await runHook({
+      dataDir,
+      provider: "omp",
+      input: {
+        provider: "omp",
+        event: "session_stop",
+        session_id: "s-v3",
+        stop_hook_active: false,
+        hadToolCalls: true,
+        hadFileEdits: true,
+        hadDelegation: false,
+        lastAssistantText: "继续修改文件。",
+      },
+    });
+    assert.deepEqual(repeatSkip, {});
+
+    // Turn 4 & 5: must/high card still blocks across turns in the same session
+    recordPromptRecallForStop(dataDir, { provider: "omp", sessionId: "s-v3", turnId: "t4", cards: [mustCard] });
+    const mustBlock1 = await runHook({
+      dataDir,
+      provider: "omp",
+      input: {
+        provider: "omp",
+        event: "session_stop",
+        session_id: "s-v3",
+        stop_hook_active: false,
+        hadToolCalls: false,
+        hadFileEdits: false,
+        hadDelegation: false,
+        lastAssistantText: "先说明一下过程。",
+      },
+    });
+    assert.equal(mustBlock1.continue, true);
+
+    recordPromptRecallForStop(dataDir, { provider: "omp", sessionId: "s-v3", turnId: "t5", cards: [mustCard] });
+    const mustBlock2 = await runHook({
+      dataDir,
+      provider: "omp",
+      input: {
+        provider: "omp",
+        event: "session_stop",
+        session_id: "s-v3",
+        stop_hook_active: false,
+        hadToolCalls: false,
+        hadFileEdits: false,
+        hadDelegation: false,
+        lastAssistantText: "再说明一下过程。",
+      },
+    });
+    assert.equal(mustBlock2.continue, true);
+
+    const events = readStopEvents(dataDir);
+    assert.deepEqual(
+      events.map((e) => [e.decision, e.skipReason]),
+      [
+        ["skip", "mode-filtered"],
+        ["block", null],
+        ["skip", "already-reviewed-in-session"],
+        ["block", null],
+        ["block", null],
+      ],
+    );
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

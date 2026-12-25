@@ -216,6 +216,6 @@ Hook 日志写入全局 `dataDir`。项目经验库只参与召回读取，promp
 ```
 
 `decision` 取值为 `"block"`（触发单次自检拦截）或 `"skip"`；常见 `skipReason` 包括
-`"disabled"`、`"reentry"`、`"already-reviewed"`、`"no-recalled-cards"`、
-`"no-matching-tier"`、`"already-cited"`、`"irrelevant-to-turn"` 和
-`"casual-turn"`。
+`"disabled"`、`"reentry"`、`"already-reviewed"`、`"already-reviewed-in-session"`、
+`"no-recalled-cards"`、`"mode-filtered"`、`"already-cited"`、
+`"irrelevant-to-turn"` 和 `"casual-turn"`。

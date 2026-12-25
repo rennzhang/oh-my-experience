@@ -138,7 +138,7 @@ Pre-invocation recall hooks are always installed for enabled providers;
 | Key | Default | Accepted values |
 | --- | --- | --- |
 | `hooks.stopReview.enabled` | `false` | Boolean. Controls whether `ome init` mounts post-turn `Stop` hooks and whether runtime evaluates `Stop` events. |
-| `hooks.stopReview.mode` | `"all-recalled"` | `"all-recalled"` (check every recalled card) or `"high-or-active"` (only `must` / `high`-risk cards). |
+| `hooks.stopReview.mode` | `"all-recalled"` | `"all-recalled"` (check every relevant recalled card) or `"high-or-active"` (only `must` / `high`-risk cards, or turns with real file edits / subagent delegation). Non-`must`/`high` cards self-review at most once per session. |
 
 After changing `hooks.stopReview.enabled`, rerun `ome init --provider <agent>`
 (or pass `--stop-review` / `--no-stop-review`) to mount or remove the host's
