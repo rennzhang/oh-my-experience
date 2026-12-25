@@ -8,6 +8,18 @@ contributors, or release safety.
 
 ## Unreleased
 
+## 0.7.4 — 2026-12-25
+
+### Changed
+
+- Tightened `hooks.stopReview.mode = "high-or-active"` to fire only when `must` / `high`-risk cards are recalled or when the turn performed substantive actions (file edits or subagent delegation), keeping read-only inspection turns quiet.
+- Deduplicated non-`must`/`high` cards to at most one `Stop` self-review per session (`skipReason: "already-reviewed-in-session"`), preventing repetitive interruptions across multi-turn sessions while keeping `must`/`high` guardrails active on every turn.
+
+### Fixed
+
+- Whitelisted `--stop-review` and `--no-stop-review` in `ome init` argument validation (`packages/cli/src/main.ts`).
+- Fixed CI `Tarball install smoke` (`npm pack --silent | tail -n 1`) so `prepack` stdout does not corrupt the tarball path.
+
 ## 0.7.3 — 2026-12-24
 
 ### Fixed
